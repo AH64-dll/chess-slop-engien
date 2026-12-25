@@ -1,0 +1,127 @@
+--- a/src/engine.cpp
++++ b/src/engine.cpp
+@@ -103,6 +103,8 @@
+ 
+     options.add(  //
+       "MultiPV", Option(1, 1, MAX_MOVES));
++    options.add("ReplyPool", Option(1, 0, 3));
++    options.add("PoolTrace", Option(false));
+ 
+     options.add("Skill Level", Option(20, 0, 20));
+ 
+--- a/src/misc.cpp
++++ b/src/misc.cpp
+@@ -54,7 +54,7 @@
+ namespace {
+ 
+ // Version number or dev.
+-constexpr std::string_view version = "19";
++constexpr std::string_view version = "19 ReplyPool";
+ 
+ // Our fancy logging facility. The trick here is to replace cin.rdbuf() and
+ // cout.rdbuf() with two Tie objects that tie cin and cout to a file stream. We
+--- a/src/search.cpp
++++ b/src/search.cpp
+@@ -320,6 +320,16 @@
+ 
+     multiPV = std::min(multiPV, rootMoves.size());
+ 
++    // One-worker pilot, standard strength only. Mode 1 tests the challenger
++    // first, 2 tests the incumbent first, 3 warms caches without reordering.
++    const int poolMode = int(options["ReplyPool"]);
++    const auto budgetMs = limits.use_time_management() && mainThread
++                          ? mainThread->tm.optimum() : limits.movetime;
++    const bool enablePool = poolMode && mainThread && threads.size() == 1 && multiPV == 1
++                         && rootMoves.size() >= 2 && !skill.enabled() && !tbConfig.rootInTB
++                         && limits.searchmoves.empty() && !limits.mate && !limits.ponderMode
++                         && (limits.nodes >= 50000 || budgetMs >= 100 || limits.depth >= 12);
++
+     int  searchAgainCounter = 0;
+     bool uciPvSent          = false;
+ 
+@@ -335,6 +345,71 @@
+     {
+         rootDepth++;
+ 
++        // Run two one-sided tests against the same threshold. A challenger
++        // can lead the next unrestricted iteration only if the incumbent
++        // failed and the challenger survived. Never install a scout score.
++        RootMoves saved;
++        if (enablePool && rootDepth == 10 && !rootMoves[0].is_inexact()
++            && std::abs(rootMoves[0].score) < VALUE_TB_WIN_IN_MAX_PLY - 100
++            && (!limits.nodes || nodes < limits.nodes / 2)
++            && (!budgetMs || elapsed() < budgetMs / 2))
++        {
++            // Pick the rival with the most prior search effort. Avoid
++            // making a claim about the ordering of fail-low scores.
++            const usize rival = std::max_element(rootMoves.begin() + 1, rootMoves.end(),
++              [](const RootMove& a, const RootMove& b) { return a.effort < b.effort; })
++              - rootMoves.begin();
++            const Value threshold = rootMoves[0].score;
++            const u64 before = nodes;
++            saved = rootMoves;
++            const auto oldPV = lastIterationIdxPV;
++            const auto oldSelDepth = selDepth;
++            bool survives[2] = {};
++            int probes = 0;
++            // Never use slot zero for a restricted scout. Stockfish suppresses
++            // a root TT write for pvIdx > 0, retaining ordinary descendant TT.
++            pvIdx = 1;
++            pvLast = 2;
++            rootDelta = 1;
++            for (int step = 0; step < 2; ++step)
++            {
++                const int side = poolMode == 2 ? step : 1 - step;
++                const usize pick = side ? rival : 0;
++                if (pick != 1)
++                    std::swap(rootMoves[1], rootMoves[pick]);
++                lastIterationIdxPV = rootMoves[1].pv;
++                const Value v = search<Root>(rootPos, ss, threshold - 1, threshold, 8, false);
++                if (pick != 1)
++                    std::swap(rootMoves[1], rootMoves[pick]);
++                rootMoves[pick] = saved[pick];
++                if (threads.stop)
++                    break;
++                ++probes;
++                survives[side] = v >= threshold;
++                // No second test can reverse a failed challenger or a
++                // surviving incumbent. Charge all work to the normal clock.
++                if (step == 0 && (survives[side] != bool(side)
++                    || (limits.nodes && nodes - before >= limits.nodes / 20)
++                    || (budgetMs && elapsed() >= budgetMs / 2)))
++                    break;
++            }
++            lastIterationIdxPV = oldPV;
++            selDepth = oldSelDepth;
++            if (threads.stop)
++            {
++                rootMoves = std::move(saved);
++                break;
++            }
++            const bool flip = probes == 2 && !survives[0] && survives[1];
++            if (bool(options["PoolTrace"]))
++                sync_cout << "info string pool probes " << probes << " nodes " << nodes - before
++                          << " flip " << int(flip) << " rival "
++                          << UCIEngine::move(rootMoves[rival].pv[0], rootPos.is_chess960())
++                          << sync_endl;
++            if (flip && poolMode != 3)
++                std::swap(rootMoves[0], rootMoves[rival]);
++        }
++
+         // Age out PV variability metric and signal the start of a new iteration
+         if (mainThread)
+         {
+@@ -502,6 +577,13 @@
+                 break;
+         }
+ 
++        if (threads.stop && !saved.empty())
++        {
++            rootMoves = std::move(saved);
++            uciPvSent = false;
++            break;
++        }
++
+         const bool forgottenMate = lastBestMoveScore != -VALUE_INFINITE
+                                 && is_mate_or_mated(lastBestMoveScore)
+                                 && (std::abs(rootMoves[0].score) < std::abs(lastBestMoveScore)

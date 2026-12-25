@@ -1,0 +1,130 @@
+--- a/src/engine.cpp
++++ b/src/engine.cpp
+@@ -103,7 +103,7 @@
+ 
+     options.add(  //
+       "MultiPV", Option(1, 1, MAX_MOVES));
+-    options.add("Carry", Option(0, 0, 3));
++    options.add("Carry", Option(0, 0, 4));
+     options.add("CarryCredit", Option(50000, 5000, 1000000));
+     options.add("CarryTrace", Option(false));
+ 
+--- a/src/misc.cpp
++++ b/src/misc.cpp
+@@ -54,7 +54,7 @@
+ namespace {
+ 
+ // Version number or dev.
+-constexpr std::string_view version = "19 Carry";
++constexpr std::string_view version = "19 CarryRisk";
+ 
+ // Our fancy logging facility. The trick here is to replace cin.rdbuf() and
+ // cout.rdbuf() with two Tie objects that tie cin and cout to a file stream. We
+--- a/src/search.cpp
++++ b/src/search.cpp
+@@ -48,6 +48,7 @@
+ #include "tt.h"
+ #include "types.h"
+ #include "uci.h"
++#include "risk_model.h"
+ #include "ucioption.h"
+ 
+ namespace Stockfish {
+@@ -339,6 +340,8 @@
+     if (schedule && carryMode >= 2)
+         limits.nodes = std::min(request, u64(std::max(i64(1), account)));
+ 
++    int recentScores[5] = {}, riskCount = 0;
++    Move recentMoves[5] = {};
+     int cpHistory[5] = {};
+     int historyCount = 0, consensus = 0, tripleCount = 0;
+     Move triple[3] = {Move::none(), Move::none(), Move::none()};
+@@ -576,12 +579,14 @@
+             const auto& rm = rootMoves[0];
+             if (rm.is_inexact() || is_decisive(rm.score))
+             {
+-                historyCount = consensus = tripleCount = 0;
++                riskCount = historyCount = consensus = tripleCount = 0;
+                 carry.third = Move::none();
+             }
+             else
+             {
+                 const int cp = UCIEngine::to_cp(rm.score, rootPos);
++                recentMoves[riskCount % 5] = rm.pv[0];
++                recentScores[riskCount++ % 5] = cp;
+                 if (rm.pv[0] != triple[0])
+                     historyCount = 0;
+                 cpHistory[historyCount++ % 5] = cp;
+@@ -590,7 +595,7 @@
+                 tripleCount = rm.pv.size() < 3 ? 0
+                             : std::equal(triple, triple + 3, rm.pv.begin()) ? tripleCount + 1 : 1;
+                 std::copy_n(rm.pv.begin(), std::min(usize(3), rm.pv.size()), triple);
+-                carry.third = tripleCount >= 2 ? triple[2] : Move::none();
++                carry.third = tripleCount >= (carryMode == 4 ? 1 : 2) ? triple[2] : Move::none();
+                 carry.cp = cp;
+ 
+                 if (!tested && nodes >= 2500)
+@@ -600,6 +605,46 @@
+                       [cp](int v) { return std::abs(v - cp) <= 8; });
+                     reason = rootMoves.size() == 1 ? 1 : consensus >= 3 ? 2
+                            : carryMode == 2 && stable ? 3 : 0;
++                    if (carryMode == 4 && rootMoves.size() > 1)
++                    {
++                        // All features are known at this completed iteration.
++                        const int count = std::min(5, riskCount);
++                        int changes = 0, lo = cp, hi = cp;
++                        for (int j = 1; j < count; ++j)
++                        {
++                            const int k = (riskCount - 1 - j) % 5;
++                            changes += recentMoves[k] != recentMoves[(k + 1) % 5];
++                            lo = std::min(lo, recentScores[k]);
++                            hi = std::max(hi, recentScores[k]);
++                        }
++                        const Move m = rm.pv[0];
++                        const double features[] = {
++                          double(rootDepth), double(std::min(400, std::abs(cp))),
++                          double(std::abs(cp) < 50), double(std::abs(cp) > 200),
++                          double(changes), double(std::min(200, hi-lo)), double(hit),
++                          double(hit && m == prior.third),
++                          double(hit ? std::min(200, std::abs(cp-prior.cp)) : 0),
++                          double(bool(rootPos.checkers())), double(rootPos.capture(m)),
++                          double(rootPos.gives_check(m)), double(rootMoves.size()),
++                          double(popcount(rootPos.pieces())), double(rootPos.rule50_count() >= 8),
++                          std::min(u64(nodes), u64(20000)) / 2500.0};
++                        static_assert(std::size(features) == std::size(RiskMean));
++                        double logit = RiskWeight[0];
++                        for (usize j = 0; j < std::size(features); ++j)
++                            logit += RiskWeight[j+1] * std::clamp(
++                              (features[j]-RiskMean[j])/RiskSd[j], -5.0, 5.0);
++                        // Preserve credit after costly turns. Spend it more
++                        // readily as the balance approaches its cap.
++                        const double cut = RiskCut + 0.5 * (1.0 - double(account-credit)/credit);
++                        reason = logit < cut ? 4 : 0;
++                        if (bool(options["CarryTrace"]))
++                        {
++                            sync_cout << "info string risk " << logit << " " << cut;
++                            for (double feature : features)
++                                std::cout << " " << feature;
++                            std::cout << sync_endl;
++                        }
++                    }
+                     if (reason)
+                         break;
+                 }
+@@ -682,6 +727,16 @@
+ 
+     if (schedule)
+     {
++        // Training uses the final exact UCI prediction, including a
++        // revised line reported at the node limit.
++        const auto& finalRoot = rootMoves[0];
++        if (carryMode == 4 && finalRoot.pv.size() >= 3 && !finalRoot.is_inexact()
++            && !is_decisive(finalRoot.uciScore) && finalRoot.score != -VALUE_INFINITE)
++        {
++            std::copy_n(finalRoot.pv.begin(), 3, triple);
++            carry.third = triple[2];
++            carry.cp = UCIEngine::to_cp(finalRoot.uciScore, rootPos);
++        }
+         carry.parent = rootState.key;
+         carry.ply = rootPos.game_ply();
+         carry.mode = carryMode;

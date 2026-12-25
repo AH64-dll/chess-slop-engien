@@ -1,0 +1,18 @@
+--- a/src/search.cpp
++++ b/src/search.cpp
+@@ -398,6 +398,7 @@
+             if (threads.stop)
+             {
+                 rootMoves = std::move(saved);
++                --rootDepth;
+                 break;
+             }
+             const bool flip = probes == 2 && !survives[0] && survives[1];
+@@ -580,6 +581,7 @@
+         if (threads.stop && !saved.empty())
+         {
+             rootMoves = std::move(saved);
++            --rootDepth;
+             uciPvSent = false;
+             break;
+         }

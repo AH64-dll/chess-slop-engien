@@ -1,0 +1,170 @@
+{
+  "openings": [
+    {
+      "seed": 15000,
+      "opening": "e3 e6 c3 c5 a4 Nc6 Be2 Be7 d4 a6",
+      "cp": 15,
+      "group": 0
+    },
+    {
+      "seed": 15002,
+      "opening": "e3 e5 Ne2 Be7 c4 d6 d4 h5 h3 c6",
+      "cp": 35,
+      "group": 0
+    },
+    {
+      "seed": 15003,
+      "opening": "e4 d5 d3 e5 exd5 Bc5 Be3 Bxe3 fxe3 Nf6",
+      "cp": 65,
+      "group": 1
+    },
+    {
+      "seed": 15004,
+      "opening": "c4 Nf6 b3 Nc6 d4 e5 Nf3 Nxd4 Nxe5 Nc6",
+      "cp": 4,
+      "group": 0
+    },
+    {
+      "seed": 15005,
+      "opening": "e3 Nf6 d4 e6 Nf3 c5 Be2 Be7 dxc5 Bxc5",
+      "cp": 23,
+      "group": 0
+    },
+    {
+      "seed": 15008,
+      "opening": "e3 e6 Nf3 b6 Be2 Bb7 O-O Nf6 d4 Be7",
+      "cp": 7,
+      "group": 0
+    },
+    {
+      "seed": 15010,
+      "opening": "Nf3 Nf6 d4 d5 Bf4 e6 a4 Be7 c3 a5",
+      "cp": 29,
+      "group": 0
+    },
+    {
+      "seed": 15012,
+      "opening": "e4 d5 e5 d4 f4 Nc6 d3 f6 Nf3 g6",
+      "cp": 28,
+      "group": 0
+    },
+    {
+      "seed": 15013,
+      "opening": "Nf3 c6 c4 d5 e3 e6 Nc3 Be7 Be2 Nd7",
+      "cp": 30,
+      "group": 0
+    },
+    {
+      "seed": 15014,
+      "opening": "e4 d5 Nc3 e6 d4 h6 Bd3 Bb4 Bd2 Nc6",
+      "cp": 112,
+      "group": 1
+    },
+    {
+      "seed": 15017,
+      "opening": "e3 d5 c4 Nf6 Nf3 c6 d4 Bf5 Nc3 dxc4",
+      "cp": 69,
+      "group": 1
+    },
+    {
+      "seed": 15018,
+      "opening": "e3 Nf6 Be2 d5 f4 Bf5 d3 h5 h3 Nc6",
+      "cp": 7,
+      "group": 0
+    },
+    {
+      "seed": 15019,
+      "opening": "c4 Nf6 d4 e6 e3 d5 Nf3 Bb4+ Nbd2 Nbd7",
+      "cp": 22,
+      "group": 0
+    },
+    {
+      "seed": 15020,
+      "opening": "e4 Nc6 Bb5 Nd4 Bc4 Nf6 e5 Ng4 e6 f5",
+      "cp": 34,
+      "group": 0
+    },
+    {
+      "seed": 15021,
+      "opening": "e4 d5 Nc3 dxe4 Nxe4 Nf6 Bb5+ Nbd7 Nxf6+ gxf6",
+      "cp": 28,
+      "group": 0
+    },
+    {
+      "seed": 15022,
+      "opening": "c4 e5 b3 Nc6 a3 d5 cxd5 Nce7 e4 Ng6",
+      "cp": 139,
+      "group": 1
+    },
+    {
+      "seed": 15027,
+      "opening": "e3 e5 Nf3 Qe7 e4 d6 Nc3 c5 Bb5+ Nd7",
+      "cp": 81,
+      "group": 1
+    },
+    {
+      "seed": 15028,
+      "opening": "e3 e5 c4 Nc6 Qc2 d5 d3 Be6 Nd2 d4",
+      "cp": 107,
+      "group": 1
+    },
+    {
+      "seed": 15030,
+      "opening": "e4 d5 exd5 Qxd5 d4 Bf5 Be3 Nc6 a3 e6",
+      "cp": 84,
+      "group": 1
+    },
+    {
+      "seed": 15033,
+      "opening": "e4 Nc6 Nf3 Nf6 e5 Ne4 d4 e6 c3 f5",
+      "cp": 108,
+      "group": 1
+    },
+    {
+      "seed": 15043,
+      "opening": "e3 e5 c4 Be7 Nc3 c6 Nf3 Qc7 d4 d6",
+      "cp": 69,
+      "group": 1
+    },
+    {
+      "seed": 15045,
+      "opening": "e4 e5 Nc3 d6 h3 a6 d4 Nd7 Bc4 Nb6",
+      "cp": 92,
+      "group": 1
+    },
+    {
+      "seed": 15060,
+      "opening": "Nf3 d6 Nc3 e5 e4 Nc6 Bb5 Ne7 d4 exd4",
+      "cp": 82,
+      "group": 1
+    },
+    {
+      "seed": 15063,
+      "opening": "Nf3 d5 c4 dxc4 e3 Nd7 Nc3 Nb6 b3 g6",
+      "cp": 105,
+      "group": 1
+    }
+  ],
+  "arms": {
+    "fixed": [
+      0,
+      23000,
+      23000
+    ],
+    "save": [
+      2,
+      23000,
+      50000
+    ],
+    "invest": [
+      3,
+      48000,
+      100000
+    ]
+  },
+  "tick_hz": 100,
+  "hashes": {
+    ".work/carry": "d106d7acacdab54abbb27a31ace6a22d8db22d7b2d40dcce389faddda9f8c6a3",
+    ".work/stockfish": "117c7e9a0d3c015a81044863c262d9d746266b1a4b8ff178d626f08a35f4cbdc"
+  }
+}

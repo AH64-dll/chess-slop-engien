@@ -1,0 +1,155 @@
+--- a/src/engine.cpp
++++ b/src/engine.cpp
+@@ -103,6 +103,9 @@
+ 
+     options.add(  //
+       "MultiPV", Option(1, 1, MAX_MOVES));
++    options.add("Carry", Option(0, 0, 3));
++    options.add("CarryCredit", Option(50000, 5000, 1000000));
++    options.add("CarryTrace", Option(false));
+ 
+     options.add("Skill Level", Option(20, 0, 20));
+ 
+--- a/src/misc.cpp
++++ b/src/misc.cpp
+@@ -54,7 +54,7 @@
+ namespace {
+ 
+ // Version number or dev.
+-constexpr std::string_view version = "19";
++constexpr std::string_view version = "19 Carry";
+ 
+ // Our fancy logging facility. The trick here is to replace cin.rdbuf() and
+ // cout.rdbuf() with two Tie objects that tie cin and cout to a file stream. We
+--- a/src/search.cpp
++++ b/src/search.cpp
+@@ -320,6 +320,31 @@
+ 
+     multiPV = std::min(multiPV, rootMoves.size());
+ 
++    const int carryMode = int(options["Carry"]);
++    const bool schedule = carryMode && mainThread && threads.size() == 1 && multiPV == 1
++                       && !skill.enabled() && limits.nodes >= 5000 && !limits.depth
++                       && !limits.use_time_management() && !limits.movetime && !limits.infinite
++                       && !limits.mate && !limits.ponderMode && limits.searchmoves.empty()
++                       && !tbConfig.rootInTB;
++    auto prior = carry;
++    carry = {};
++    const bool consecutive = schedule && prior.mode == carryMode
++                          && rootPos.game_ply() == prior.ply + 2
++                          && rootState.previous && rootState.previous->previous
++                          && rootState.previous->previous->key == prior.parent;
++    const bool hit = consecutive && prior.third != Move::none() && prior.expected == rootState.key;
++    const i64 credit = int(options["CarryCredit"]);
++    const i64 account = credit + (consecutive ? prior.bank : 0);
++    const u64 request = limits.nodes;
++    if (schedule && carryMode >= 2)
++        limits.nodes = std::min(request, u64(std::max(i64(1), account)));
++
++    int cpHistory[5] = {};
++    int historyCount = 0, consensus = 0, tripleCount = 0;
++    Move triple[3] = {Move::none(), Move::none(), Move::none()};
++    bool tested = false;
++    int reason = 0;
++
+     int  searchAgainCounter = 0;
+     bool uciPvSent          = false;
+ 
+@@ -546,6 +571,41 @@
+                 rootMoves[0].inexactLower = true;
+         }
+ 
++        if (schedule && !threads.stop)
++        {
++            const auto& rm = rootMoves[0];
++            if (rm.is_inexact() || is_decisive(rm.score))
++            {
++                historyCount = consensus = tripleCount = 0;
++                carry.third = Move::none();
++            }
++            else
++            {
++                const int cp = UCIEngine::to_cp(rm.score, rootPos);
++                if (rm.pv[0] != triple[0])
++                    historyCount = 0;
++                cpHistory[historyCount++ % 5] = cp;
++                consensus = hit && rm.pv[0] == prior.third && std::abs(cp - prior.cp) <= 40
++                          ? consensus + 1 : 0;
++                tripleCount = rm.pv.size() < 3 ? 0
++                            : std::equal(triple, triple + 3, rm.pv.begin()) ? tripleCount + 1 : 1;
++                std::copy_n(rm.pv.begin(), std::min(usize(3), rm.pv.size()), triple);
++                carry.third = tripleCount >= 2 ? triple[2] : Move::none();
++                carry.cp = cp;
++
++                if (!tested && nodes >= 2500)
++                {
++                    tested = true;
++                    const bool stable = historyCount >= 5 && std::all_of(cpHistory, cpHistory + 5,
++                      [cp](int v) { return std::abs(v - cp) <= 8; });
++                    reason = rootMoves.size() == 1 ? 1 : consensus >= 3 ? 2
++                           : carryMode == 2 && stable ? 3 : 0;
++                    if (reason)
++                        break;
++                }
++            }
++        }
++
+         // Have we found a "mate in x" after a completed iteration?
+         if (limits.mate && !threads.stop && is_mate_or_mated(rootMoves[0].score)
+             && VALUE_MATE - std::abs(rootMoves[0].score) <= 2 * limits.mate)
+@@ -620,6 +680,30 @@
+     if (!mainThread)
+         return false;
+ 
++    if (schedule)
++    {
++        carry.parent = rootState.key;
++        carry.ply = rootPos.game_ply();
++        carry.mode = carryMode;
++        carry.bank = carryMode >= 2 ? std::min(2 * credit, account - i64(nodes)) : 0;
++        if (carry.third != Move::none() && triple[0] == rootMoves[0].pv[0])
++        {
++            // Hash the predicted two-ply prefix without touching the search stack.
++            StateInfo a, b;
++            rootPos.do_move(triple[0], a, nullptr);
++            rootPos.do_move(triple[1], b, nullptr);
++            carry.expected = b.key;
++            rootPos.undo_move(triple[1]);
++            rootPos.undo_move(triple[0]);
++        }
++        else
++            carry.third = Move::none();
++        if (bool(options["CarryTrace"]))
++            sync_cout << "info string carry hit " << int(hit) << " reason " << reason
++                      << " limit " << limits.nodes << " bank " << carry.bank << sync_endl;
++        limits.nodes = request;
++    }
++
+     mainThread->previousTimeReduction = timeReduction;
+ 
+     // If the skill level is enabled, swap the best PV line with the sub-optimal one
+@@ -688,6 +772,7 @@
+ 
+ // Reset histories, usually before a new game
+ void Search::Worker::clear() {
++    carry = {};
+     mainHistory.fill(-5);
+     captureHistory.fill(-742);
+ 
+--- a/src/search.h
++++ b/src/search.h
+@@ -400,6 +400,14 @@
+     Depth     rootDepth;
+     Value     rootDelta;
+ 
++    // Per-game scheduling evidence only. Never used as a TT score or bound.
++    struct CarryState {
++        Key  parent = 0, expected = 0;
++        int  ply = -1, cp = 0, mode = 0;
++        Move third = Move::none();
++        i64  bank = 0;
++    } carry;
++
+     PVMoves lastIterationIdxPV;
+ 
+     usize                     threadIdx, numaThreadIdx, numaTotal;

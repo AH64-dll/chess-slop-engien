@@ -1,0 +1,124 @@
+--- a/src/engine.cpp
++++ b/src/engine.cpp
+@@ -103,6 +103,8 @@
+ 
+     options.add(  //
+       "MultiPV", Option(1, 1, MAX_MOVES));
++    options.add("Relational", Option(1, 0, 4));
++    options.add("RelationalTrace", Option(false));
+ 
+     options.add("Skill Level", Option(20, 0, 20));
+ 
+--- a/src/misc.cpp
++++ b/src/misc.cpp
+@@ -54,7 +54,7 @@
+ namespace {
+ 
+ // Version number or dev.
+-constexpr std::string_view version = "19";
++constexpr std::string_view version = "19 Relational pilot";
+ 
+ // Our fancy logging facility. The trick here is to replace cin.rdbuf() and
+ // cout.rdbuf() with two Tie objects that tie cin and cout to a file stream. We
+--- a/src/search.cpp
++++ b/src/search.cpp
+@@ -48,6 +48,7 @@
+ #include "tt.h"
+ #include "types.h"
+ #include "uci.h"
++#include "offsets.h"
+ #include "ucioption.h"
+ 
+ namespace Stockfish {
+@@ -320,6 +321,18 @@
+ 
+     multiPV = std::min(multiPV, rootMoves.size());
+ 
++    // Single-worker pilot. Modes 1..4 = shared, shuffled, common, runner-up.
++    // Keep restricted searches, tablebase order, handicap and MultiPV untouched.
++    const int mode = int(options["Relational"]);
++    const auto budgetMs = limits.use_time_management() && mainThread
++                          ? mainThread->tm.optimum() : limits.movetime;
++    bool advising = mode && mainThread && threads.size() == 1 && !skill.enabled()
++                 && multiPV == 1 && rootMoves.size() >= 4 && limits.searchmoves.empty()
++                 && !tbConfig.rootInTB && !limits.mate
++                 && (limits.nodes >= 50000 || budgetMs >= 250 || limits.depth >= 10);
++    if (advising)
++        multiPV = 4;
++
+     int  searchAgainCounter = 0;
+     bool uciPvSent          = false;
+ 
+@@ -335,6 +348,58 @@
+     {
+         rootDepth++;
+ 
++        // A restricted scout may change ordering only. Preserve the complete
++        // depth-four result until ordinary depth five finishes.
++        RootMoves fallback;
++        if (advising && rootDepth == 5)
++        {
++            multiPV = 1;
++            advising = false;
++            bool valid = true;
++            int cp[4] = {};
++            for (int i = 0; i < 4; ++i)
++            {
++                if (is_decisive(rootMoves[i].score) || rootMoves[i].is_inexact())
++                    valid = false;
++                else
++                    cp[i] = UCIEngine::to_cp(rootMoves[i].score, rootPos);
++            }
++            if (valid)
++            {
++                const auto offsets = mode == 1 ? sharedOffsets
++                                   : mode == 2 ? independentOffsets : commonOffsets;
++                int wins[4] = {};
++                for (int j = 0; j < 8 && mode != 4; ++j)
++                    for (int i = 1; i < 4; ++i)
++                        wins[i] += cp[i] + offsets[j][i] > cp[0] + offsets[j][0];
++                pvIdx = std::max_element(wins + 1, wins + 4) - wins;
++                pvLast = pvIdx + 1;
++                fallback = rootMoves;
++                lastIterationIdxPV = rootMoves[pvIdx].pv;
++                rootDelta = 2 * VALUE_INFINITE;
++                const auto before = u64(nodes);
++                const Value scout = search<Root>(rootPos, ss, -VALUE_INFINITE,
++                                                 VALUE_INFINITE, rootDepth, false);
++                if (bool(options["RelationalTrace"]))
++                    sync_cout << "info string relational rank " << pvIdx + 1
++                              << " nodes " << nodes - before << " total " << nodes
++                              << " cp " << cp[0] << " " << cp[1] << " " << cp[2]
++                              << " " << cp[3] << sync_endl;
++                if (threads.stop)
++                {
++                    rootMoves = std::move(fallback);
++                    break;
++                }
++                const auto line = rootMoves[pvIdx].pv;
++                rootMoves = fallback;
++                if (scout > rootMoves[0].score)
++                {
++                    rootMoves[pvIdx].pv = line;
++                    std::swap(rootMoves[0], rootMoves[pvIdx]);
++                }
++            }
++        }
++
+         // Age out PV variability metric and signal the start of a new iteration
+         if (mainThread)
+         {
+@@ -502,6 +567,13 @@
+                 break;
+         }
+ 
++        if (threads.stop && !fallback.empty())
++        {
++            rootMoves = std::move(fallback);
++            uciPvSent = false;
++            break;
++        }
++
+         const bool forgottenMate = lastBestMoveScore != -VALUE_INFINITE
+                                 && is_mate_or_mated(lastBestMoveScore)
+                                 && (std::abs(rootMoves[0].score) < std::abs(lastBestMoveScore)

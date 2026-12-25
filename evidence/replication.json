@@ -1,0 +1,394 @@
+{
+  "binaries": {
+    ".work/stockfish": "117c7e9a0d3c015a81044863c262d9d746266b1a4b8ff178d626f08a35f4cbdc",
+    ".work/pool": "4bd0d8ad25e77e6ce870ecedd6bbbe0f50b548a94983505bc04096db286184bf"
+  },
+  "mode": 1,
+  "nodes": 50000,
+  "openings": [
+    {
+      "seed": 12000,
+      "opening": "c4 c5 g3 Nf6 Nc3 d6 d3 Nc6 Be3 e6",
+      "cp": 6,
+      "group": 0
+    },
+    {
+      "seed": 12002,
+      "opening": "Nf3 Nf6 d4 d5 c3 c6 Qc2 Qc7 g3 g6",
+      "cp": 5,
+      "group": 0
+    },
+    {
+      "seed": 12003,
+      "opening": "e3 e6 d4 Be7 c3 f5 a3 d5 Be2 a5",
+      "cp": 32,
+      "group": 0
+    },
+    {
+      "seed": 12006,
+      "opening": "c4 Nf6 Nf3 c5 e3 b6 d4 Bb7 d5 b5",
+      "cp": 84,
+      "group": 1
+    },
+    {
+      "seed": 12007,
+      "opening": "Nf3 d6 e4 e5 Bc4 Bg4 h3 Be6 Qe2 Qd7",
+      "cp": 98,
+      "group": 1
+    },
+    {
+      "seed": 12013,
+      "opening": "e3 e5 Ne2 Be7 Nbc3 d6 e4 f5 d4 Nf6",
+      "cp": 4,
+      "group": 0
+    },
+    {
+      "seed": 12014,
+      "opening": "e3 e5 Ne2 Nc6 d4 exd4 Nxd4 Nxd4 c3 h6",
+      "cp": 4,
+      "group": 0
+    },
+    {
+      "seed": 12015,
+      "opening": "Nf3 Nf6 e3 c5 Be2 Nc6 b3 e5 d4 Qa5+",
+      "cp": 88,
+      "group": 1
+    },
+    {
+      "seed": 12017,
+      "opening": "Nf3 c6 d4 f5 Bf4 d6 h3 g6 e3 Be6",
+      "cp": 139,
+      "group": 1
+    },
+    {
+      "seed": 12018,
+      "opening": "Nf3 d6 e4 Bg4 d4 Nf6 Qd3 Nc6 Nc3 a6",
+      "cp": 126,
+      "group": 1
+    },
+    {
+      "seed": 12019,
+      "opening": "e3 e6 c3 b6 Be2 c5 b3 Bb7 Bf1 Nc6",
+      "cp": 68,
+      "group": 1
+    },
+    {
+      "seed": 12024,
+      "opening": "Nf3 d5 c3 Nf6 d3 e6 g3 h6 Bg2 a5",
+      "cp": 7,
+      "group": 0
+    },
+    {
+      "seed": 12025,
+      "opening": "e4 Nc6 Nc3 Nd4 Bc4 c5 Nf3 a6 d3 Nc6",
+      "cp": 80,
+      "group": 1
+    },
+    {
+      "seed": 12026,
+      "opening": "e4 e5 Be2 c5 Nf3 Nf6 Bc4 d6 Qe2 Be7",
+      "cp": 27,
+      "group": 0
+    },
+    {
+      "seed": 12027,
+      "opening": "Nf3 c6 e3 Nf6 c4 d5 cxd5 Nxd5 d4 Nf6",
+      "cp": 79,
+      "group": 1
+    },
+    {
+      "seed": 12029,
+      "opening": "c4 Nf6 Nc3 c5 e3 Nc6 Nf3 e6 Be2 a6",
+      "cp": 14,
+      "group": 0
+    },
+    {
+      "seed": 12030,
+      "opening": "c4 c5 e3 Nc6 d4 g6 Nc3 d6 d5 Nb8",
+      "cp": 101,
+      "group": 1
+    },
+    {
+      "seed": 12031,
+      "opening": "e3 e6 Nf3 c5 c4 Nf6 Nc3 d5 Qa4+ Bd7",
+      "cp": 28,
+      "group": 0
+    },
+    {
+      "seed": 12034,
+      "opening": "e4 c5 Nc3 d6 Bc4 Nf6 Nge2 e6 O-O a6",
+      "cp": 29,
+      "group": 0
+    },
+    {
+      "seed": 12036,
+      "opening": "e4 d5 Nc3 e6 Nf3 dxe4 Ne5 Nf6 d3 Qd4",
+      "cp": 33,
+      "group": 0
+    },
+    {
+      "seed": 12037,
+      "opening": "e3 e5 c4 Nf6 a3 d6 Nc3 c6 Qc2 Qe7",
+      "cp": 3,
+      "group": 0
+    },
+    {
+      "seed": 12039,
+      "opening": "c4 Nf6 d4 c6 Nc3 d6 e4 e5 Be2 Qc7",
+      "cp": 95,
+      "group": 1
+    },
+    {
+      "seed": 12040,
+      "opening": "e3 e5 c4 Nf6 Nc3 c5 d4 Nc6 Nf3 cxd4",
+      "cp": 31,
+      "group": 0
+    },
+    {
+      "seed": 12041,
+      "opening": "Nf3 d6 Nc3 e5 h3 Be7 a3 Nc6 e3 f5",
+      "cp": 1,
+      "group": 0
+    },
+    {
+      "seed": 12042,
+      "opening": "e4 d5 Nc3 e6 Nf3 Bb4 Be2 a6 exd5 exd5",
+      "cp": 21,
+      "group": 0
+    },
+    {
+      "seed": 12044,
+      "opening": "c4 c5 Nc3 Nc6 e3 e5 d3 Nf6 Qb3 Be7",
+      "cp": 8,
+      "group": 0
+    },
+    {
+      "seed": 12047,
+      "opening": "Nf3 d6 e3 a6 Nc3 d5 Be2 Nf6 O-O e6",
+      "cp": 1,
+      "group": 0
+    },
+    {
+      "seed": 12048,
+      "opening": "Nf3 Nf6 c3 e6 b3 d5 g3 Nbd7 d3 Bd6",
+      "cp": 20,
+      "group": 0
+    },
+    {
+      "seed": 12050,
+      "opening": "c4 e5 d3 Bc5 Nf3 Nc6 e3 Bb4+ Nc3 Nge7",
+      "cp": 30,
+      "group": 0
+    },
+    {
+      "seed": 12051,
+      "opening": "e3 e5 d4 d6 c4 g6 dxe5 Nc6 Nc3 Be6",
+      "cp": 133,
+      "group": 1
+    },
+    {
+      "seed": 12052,
+      "opening": "c4 e6 e3 c6 Nc3 Nf6 Nf3 h6 a3 a5",
+      "cp": 72,
+      "group": 1
+    },
+    {
+      "seed": 12053,
+      "opening": "Nf3 d6 d4 Nd7 c4 e5 e4 g6 Be3 exd4",
+      "cp": 97,
+      "group": 1
+    },
+    {
+      "seed": 12055,
+      "opening": "e3 Nf6 Nf3 e6 d4 Be7 a3 O-O c4 b6",
+      "cp": 23,
+      "group": 0
+    },
+    {
+      "seed": 12056,
+      "opening": "e3 e6 Nf3 b6 Nc3 Bb7 d4 Bb4 Bd2 d5",
+      "cp": 12,
+      "group": 0
+    },
+    {
+      "seed": 12057,
+      "opening": "c4 Nf6 d4 e6 a3 d5 cxd5 exd5 Nc3 Bd6",
+      "cp": 8,
+      "group": 0
+    },
+    {
+      "seed": 12059,
+      "opening": "e4 e5 Ne2 Be7 c4 c5 Nec3 Nc6 d3 Bg5",
+      "cp": 21,
+      "group": 0
+    },
+    {
+      "seed": 12060,
+      "opening": "e4 d5 exd5 Nf6 Bb5+ c6 Ba4 a6 Nf3 b5",
+      "cp": 8,
+      "group": 0
+    },
+    {
+      "seed": 12061,
+      "opening": "Nf3 Nf6 d4 d5 c3 c6 Qb3 a5 Qc2 g6",
+      "cp": 28,
+      "group": 0
+    },
+    {
+      "seed": 12062,
+      "opening": "e4 e5 Nf3 d5 d4 Bg4 Be2 Nf6 exd5 e4",
+      "cp": 90,
+      "group": 1
+    },
+    {
+      "seed": 12063,
+      "opening": "e3 e5 d4 d6 Nf3 e4 Ng1 Be7 c4 a5",
+      "cp": 27,
+      "group": 0
+    },
+    {
+      "seed": 12065,
+      "opening": "c4 e6 e3 c6 Nf3 Be7 Qc2 Nf6 d4 d5",
+      "cp": 20,
+      "group": 0
+    },
+    {
+      "seed": 12066,
+      "opening": "e4 d5 Nc3 Nf6 d3 e5 Nf3 d4 Nb5 Bg4",
+      "cp": 68,
+      "group": 1
+    },
+    {
+      "seed": 12067,
+      "opening": "Nf3 c6 c4 Na6 a3 Nf6 Qc2 d5 e3 g6",
+      "cp": 23,
+      "group": 0
+    },
+    {
+      "seed": 12069,
+      "opening": "Nf3 Nf6 d4 d5 e3 g6 c4 e6 b3 b6",
+      "cp": 30,
+      "group": 0
+    },
+    {
+      "seed": 12070,
+      "opening": "Nf3 d6 d4 Nf6 Nc3 g6 Bf4 Bf5 h3 h5",
+      "cp": 112,
+      "group": 1
+    },
+    {
+      "seed": 12071,
+      "opening": "c4 e5 Nf3 d6 Nc3 c6 h3 Nf6 e3 Nbd7",
+      "cp": 27,
+      "group": 0
+    },
+    {
+      "seed": 12072,
+      "opening": "c4 c5 Nf3 Nf6 e3 g6 Be2 d6 d4 Bg7",
+      "cp": 30,
+      "group": 0
+    },
+    {
+      "seed": 12073,
+      "opening": "e3 d5 Be2 e5 Nf3 Nc6 Bb5 Bd6 d4 exd4",
+      "cp": 20,
+      "group": 0
+    },
+    {
+      "seed": 12080,
+      "opening": "e4 e5 Be2 c5 Bc4 g6 Nc3 Bg7 h4 a6",
+      "cp": 92,
+      "group": 1
+    },
+    {
+      "seed": 12082,
+      "opening": "Nf3 c6 d4 d5 c4 Nd7 Nc3 g6 Bf4 Ndf6",
+      "cp": 124,
+      "group": 1
+    },
+    {
+      "seed": 12083,
+      "opening": "e3 d5 Nf3 Nf6 h3 Bf5 Nh4 Bc8 Be2 e5",
+      "cp": 78,
+      "group": 1
+    },
+    {
+      "seed": 12084,
+      "opening": "Nf3 d6 d4 Nd7 e4 e5 Nc3 Be7 g4 Nf8",
+      "cp": 121,
+      "group": 1
+    },
+    {
+      "seed": 12088,
+      "opening": "Nf3 c6 d4 f5 c4 g6 h4 Bg7 Bf4 Nh6",
+      "cp": 83,
+      "group": 1
+    },
+    {
+      "seed": 12096,
+      "opening": "e4 e5 Nc3 Nf6 d4 Nc6 d5 Nd4 Bf4 exf4",
+      "cp": 117,
+      "group": 1
+    },
+    {
+      "seed": 12103,
+      "opening": "Nf3 d6 d4 Bf5 c4 g6 Nc3 a6 Qb3 Qc8",
+      "cp": 140,
+      "group": 1
+    },
+    {
+      "seed": 12105,
+      "opening": "e3 e5 c4 Be7 Be2 Nf6 Nc3 d5 d4 e4",
+      "cp": 68,
+      "group": 1
+    },
+    {
+      "seed": 12113,
+      "opening": "c4 c5 Nf3 Nc6 e3 g6 d4 Nh6 dxc5 Ng4",
+      "cp": 139,
+      "group": 1
+    },
+    {
+      "seed": 12114,
+      "opening": "Nf3 d5 d4 a6 c4 c6 g3 g6 Qb3 dxc4",
+      "cp": 66,
+      "group": 1
+    },
+    {
+      "seed": 12115,
+      "opening": "e4 c5 Nf3 Nc6 Bc4 Nf6 Qe2 e6 c3 Nxe4",
+      "cp": 75,
+      "group": 1
+    },
+    {
+      "seed": 12120,
+      "opening": "e4 e5 Ne2 Be7 d4 d5 dxe5 dxe4 Nd4 a6",
+      "cp": 69,
+      "group": 1
+    },
+    {
+      "seed": 12124,
+      "opening": "c4 e6 e3 Nf6 d4 g6 Be2 c6 Qc2 c5",
+      "cp": 90,
+      "group": 1
+    },
+    {
+      "seed": 12127,
+      "opening": "e3 d5 c4 e6 Nf3 c5 cxd5 exd5 Bb5+ Ke7",
+      "cp": 143,
+      "group": 1
+    },
+    {
+      "seed": 12130,
+      "opening": "Nf3 c6 c4 Na6 d4 d6 e4 Bg4 Be2 Bxf3",
+      "cp": 104,
+      "group": 1
+    },
+    {
+      "seed": 12145,
+      "opening": "e4 e5 Be2 d6 Nf3 Nf6 Nc3 Be7 d4 Nfd7",
+      "cp": 118,
+      "group": 1
+    }
+  ]
+}

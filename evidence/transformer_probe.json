@@ -1,0 +1,111 @@
+{
+  "model": "shermansiu/lc0_BT3-768x15x24h-swa-2790000",
+  "dtype": "float16",
+  "throughput": {
+    "1": {
+      "pos_per_s": 194.7,
+      "ms_per_batch": 5.14,
+      "gpu_watts_mean": 32.49,
+      "apu_watts_mean": 32.86,
+      "total_watts_mean": 65.35
+    },
+    "8": {
+      "pos_per_s": 1360.9,
+      "ms_per_batch": 5.88,
+      "gpu_watts_mean": 37.24,
+      "apu_watts_mean": 33.43,
+      "total_watts_mean": 70.67
+    },
+    "16": {
+      "pos_per_s": 1627.9,
+      "ms_per_batch": 9.83,
+      "gpu_watts_mean": 48.31,
+      "apu_watts_mean": 35.06,
+      "total_watts_mean": 83.37
+    },
+    "32": {
+      "pos_per_s": 1774.2,
+      "ms_per_batch": 18.04,
+      "gpu_watts_mean": 57.55,
+      "apu_watts_mean": 25.72,
+      "total_watts_mean": 83.27
+    },
+    "64": {
+      "pos_per_s": 1715.2,
+      "ms_per_batch": 37.31,
+      "gpu_watts_mean": 61.03,
+      "apu_watts_mean": 23.22,
+      "total_watts_mean": 84.25
+    }
+  },
+  "local_depth_1021": {
+    "leaves_evaluated": 4076,
+    "gpu_wall_s": 3.0,
+    "sf_depth4": {
+      "regret_cp": 9.174,
+      "regret_ge25_pct": 12.24,
+      "decisions": 1021
+    },
+    "sf_depth5": {
+      "regret_cp": 7.695,
+      "regret_ge25_pct": 10.98,
+      "decisions": 1021
+    },
+    "bt3_1node_only": {
+      "regret_cp": 5.82,
+      "regret_ge25_pct": 6.56,
+      "decisions": 1021
+    },
+    "blend_d4_bt3_w20": {
+      "regret_cp": 6.717,
+      "regret_ge25_pct": 8.53,
+      "decisions": 1021
+    },
+    "blend_d4_bt3_w35": {
+      "regret_cp": 5.934,
+      "regret_ge25_pct": 7.16,
+      "decisions": 1021
+    },
+    "blend_d4_bt3_w50": {
+      "regret_cp": 5.326,
+      "regret_ge25_pct": 6.09,
+      "decisions": 1021
+    },
+    "blend_d4_bt3_w65": {
+      "regret_cp": 5.445,
+      "regret_ge25_pct": 6.08,
+      "decisions": 1021
+    },
+    "blend_d4_bt3_w80": {
+      "regret_cp": 5.626,
+      "regret_ge25_pct": 6.18,
+      "decisions": 1021
+    }
+  },
+  "synergy_96": {
+    "bt3_pol": {
+      "disagreements": 33,
+      "better_gt5cp": 11,
+      "near_tie": 11,
+      "worse_lt5cp": 11,
+      "mean_clipped_cp_vs_sf50": -19.52,
+      "median_cp_vs_sf50": 0.0
+    },
+    "bt3_1ply": {
+      "disagreements": 34,
+      "better_gt5cp": 11,
+      "near_tie": 10,
+      "worse_lt5cp": 13,
+      "mean_clipped_cp_vs_sf50": -19.74,
+      "median_cp_vs_sf50": 0.0
+    },
+    "stab_blend": {
+      "disagreements": 22,
+      "better_gt5cp": 9,
+      "near_tie": 8,
+      "worse_lt5cp": 5,
+      "mean_clipped_cp_vs_sf50": 6.45,
+      "median_cp_vs_sf50": 1.0
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "cand": "stab1",
+  "base": "sf1",
+  "movetime_s": 0.25,
+  "wdl": [
+    1,
+    12,
+    3
+  ],
+  "stats": {
+    "pairs": 8,
+    "games": 16,
+    "score": 0.4375,
+    "ci95_low": 0.3125,
+    "ci95_high": 0.5,
+    "elo": -43.65778777002721,
+    "elo_ci95_low": -136.9690723288825,
+    "elo_ci95_high": 0.0
+  },
+  "energy": {
+    "cand_total_j": 10178.5,
+    "cand_apu_j": 6637.9,
+    "cand_gpu_j": 3540.6,
+    "cand_mean_w": 38.31,
+    "base_total_j": 10230.7,
+    "base_apu_j": 6662.3,
+    "base_gpu_j": 3568.4,
+    "base_mean_w": 38.2,
+    "energy_ratio_cand_over_base": 0.995
+  }
+}

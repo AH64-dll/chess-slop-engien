@@ -1,0 +1,31 @@
+{
+  "cand": "bt3",
+  "base": "sf1",
+  "movetime_s": 0.25,
+  "wdl": [
+    0,
+    7,
+    9
+  ],
+  "stats": {
+    "pairs": 8,
+    "games": 16,
+    "score": 0.21875,
+    "ci95_low": 0.125,
+    "ci95_high": 0.3125,
+    "elo": -221.1367874631123,
+    "elo_ci95_low": -338.03921600570277,
+    "elo_ci95_high": -136.9690723288825
+  },
+  "energy": {
+    "cand_total_j": 15180.9,
+    "cand_apu_j": 6682.8,
+    "cand_gpu_j": 8498.1,
+    "cand_mean_w": 65.8,
+    "base_total_j": 14542.4,
+    "base_apu_j": 6565.6,
+    "base_gpu_j": 7976.8,
+    "base_mean_w": 67.15,
+    "energy_ratio_cand_over_base": 1.044
+  }
+}

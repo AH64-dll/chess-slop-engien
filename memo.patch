@@ -1,0 +1,122 @@
+--- a/src/engine.cpp
++++ b/src/engine.cpp
+@@ -104,6 +104,7 @@
+     options.add(  //
+       "MultiPV", Option(1, 1, MAX_MOVES));
+ 
++    options.add("EvalMemo", Option(0, 0, 2));
+     options.add("Skill Level", Option(20, 0, 20));
+ 
+     options.add("Move Overhead", Option(10, 0, 5000));
+--- a/src/evaluate.cpp
++++ b/src/evaluate.cpp
+@@ -47,7 +47,33 @@
+ 
+     assert(!pos.checkers());
+ 
+-    auto [psqt, positional] = network.evaluate(pos, accumulators, caches);
++    auto raw = [&]() -> Eval::NNUE::NetworkOutput {
++        if (!caches.memoMode)
++            return network.evaluate(pos, accumulators, caches);
++
++        // Three type planes encode empty=0 through king=6. The fourth
++        // plane marks the side to move's pieces. Preserve absolute turn
++        // too, so no color symmetry assumption is required.
++        const auto r = pos.pieces(ROOK), q = pos.pieces(QUEEN), k = pos.pieces(KING);
++        const auto n = pos.pieces(KNIGHT), b = pos.pieces(BISHOP);
++        const Eval::NNUE::AccumulatorCaches::Identity id = {
++          pos.pieces(PAWN) | b | q, n | b | k, r | q | k, pos.pieces(pos.side_to_move()),
++          u64(pos.side_to_move())};
++        ++caches.calls;
++        if (caches.memoMode == 2)
++            caches.unique.insert(id);
++        auto& slot = caches.slots[caches.hash(id) & (caches.slots.size()-1)];
++        if (slot.id == id)
++        {
++            ++caches.hits;
++            return slot.value;
++        }
++        slot.id = id;
++        slot.value = network.evaluate(pos, accumulators, caches);
++        return slot.value;
++    };
++    auto [psqt, positional] = raw();
++
+ 
+     Value nnue = psqt + positional;
+ 
+--- a/src/misc.cpp
++++ b/src/misc.cpp
+@@ -54,7 +54,7 @@
+ namespace {
+ 
+ // Version number or dev.
+-constexpr std::string_view version = "19";
++constexpr std::string_view version = "19 Memo";
+ 
+ // Our fancy logging facility. The trick here is to replace cin.rdbuf() and
+ // cout.rdbuf() with two Tie objects that tie cin and cout to a file stream. We
+--- a/src/nnue/nnue_accumulator.h
++++ b/src/nnue/nnue_accumulator.h
+@@ -21,6 +21,9 @@
+ #ifndef NNUE_ACCUMULATOR_H_INCLUDED
+ #define NNUE_ACCUMULATOR_H_INCLUDED
+ 
++#include <tuple>
++#include <vector>
++#include <unordered_set>
+ #include <array>
+ #include <cstddef>
+ #include <cstring>
+@@ -56,6 +59,30 @@
+ // This idea, was first described by Luecx (author of Koivisto) and
+ // is commonly referred to as "Finny Tables".
+ struct AccumulatorCaches {
++    using Identity = std::array<u64, 5>;
++    struct Slot {
++        Identity id{};
++        std::tuple<Value, Value> value{};
++    };
++    struct Hash {
++        usize operator()(const Identity& id) const {
++            u64 a = (id[0] ^ (id[1] * 0x9e3779b97f4a7c15ULL))
++                  + (id[2] ^ (id[3] * 0xd6e8feb86659fd93ULL)) + id[4];
++            return (a * 0x94d049bb133111ebULL) >> 32;
++        }
++    } hash;
++    int memoMode = 0;
++    u64 calls = 0, hits = 0;
++    std::vector<Slot> slots;
++    std::unordered_set<Identity, Hash> unique;
++    void start_memo(int mode) {
++        memoMode = mode;
++        calls = hits = 0;
++        unique.clear();
++        if (mode)
++            slots.assign(32768, Slot{});
++    }
++
+     template<typename Network>
+     AccumulatorCaches(const Network& network) {
+         clear(network);
+--- a/src/search.cpp
++++ b/src/search.cpp
+@@ -191,6 +191,8 @@
+ void Search::Worker::start_searching() {
+ 
+     accumulatorStack.reset();
++    refreshTable.start_memo(is_mainthread() && threads.size() == 1 && limits.nodes
++                            ? int(options["EvalMemo"]) : 0);
+ 
+     // Non-main threads go directly to iterative_deepening()
+     if (!is_mainthread())
+@@ -261,6 +263,9 @@
+         ponder = UCIEngine::move(bestThread->rootMoves[0].pv[1], rootPos.is_chess960());
+ 
+     auto bestmove = UCIEngine::move(bestThread->rootMoves[0].pv[0], rootPos.is_chess960());
++    if (refreshTable.memoMode)
++        sync_cout << "info string memo " << refreshTable.calls << " " << refreshTable.hits
++                  << " " << refreshTable.unique.size() << sync_endl;
+     main_manager()->updates.onBestmove(bestmove, ponder);
+ }
+ 

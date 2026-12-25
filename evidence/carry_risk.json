@@ -1,0 +1,55 @@
+{
+  "consensus": {
+    "cost": 0.6493,
+    "stopped": 789,
+    "misses": 6,
+    "improved": 3,
+    "net_loss": 0.05
+  },
+  "0.5": {
+    "model": {
+      "cost": 0.49928,
+      "stopped": 1125,
+      "misses": 6,
+      "improved": 2,
+      "net_loss": 0.6785
+    },
+    "random_mean": {
+      "cost": 0.49878,
+      "stopped": 1109.52,
+      "misses": 26.83,
+      "improved": 10.39,
+      "net_loss": 2.50375
+    },
+    "hindsight": {
+      "cost": 0.49872,
+      "stopped": 1107,
+      "misses": 0,
+      "improved": 18,
+      "net_loss": -3.2115
+    }
+  },
+  "0.65": {
+    "model": {
+      "cost": 0.64857,
+      "stopped": 792,
+      "misses": 4,
+      "improved": 1,
+      "net_loss": 0.431
+    },
+    "random_mean": {
+      "cost": 0.64854,
+      "stopped": 777.05,
+      "misses": 18.51,
+      "improved": 7.31,
+      "net_loss": 1.69076
+    },
+    "hindsight": {
+      "cost": 0.64829,
+      "stopped": 778,
+      "misses": 0,
+      "improved": 18,
+      "net_loss": -3.2115
+    }
+  }
+}
