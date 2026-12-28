@@ -58,12 +58,15 @@ Each opening is played with both colours, and the pair is the statistical unit.
 Games are adjudicated in `arena.py`: win at |score| >= 700 cp for 6 plies, draw at
 |score| <= 8 cp for 12 plies from move 40, or at 400 plies.
 
-## Next: tuning the constants (no result yet)
+## Next: tuning the constants (unfinished)
 
 `parametrize.py` exposes 133 search constants and `spsa.py` tunes the 125 in
 `spsa_spec.json` by self-play. The only long run so far was **void**: the PGO makefile
 overwrote the compile flag, so both sides were identical. `build.sh` passes the flag
-correctly now, but no valid tuning run has been done.
+correctly now. A corrected run was stopped early, at 2,000 of 40,000 pairs. Its
+state is `spsa_checkpoint.json` and its values are `spsa_checkpoint_values.json`.
+They are **unfinished and untested**: no match has been played with them, and the
+engine does not use them. To resume, copy the state to `$W/spsa.json` and run:
 
 ```sh
 python3 spsa.py $W/orca-tune --params spsa_spec.json --state $W/spsa.json \
