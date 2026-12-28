@@ -14,6 +14,7 @@ class Engine:
         e = dict(os.environ)
         e.pop("ORCA_PRIOR", None)
         e.pop("ORCA_COLLECT", None)
+        e.pop("ORCA_POLICY", None)
         e.update(env or {})
         if "ORCA_COLLECT" in e: e["ORCA_COLLECT"] += f".{os.getpid()}.{id(self)}"
         self.p = subprocess.Popen([path], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -65,7 +66,7 @@ class Engine:
             self.p.kill()
 
 
-def play(white, black, fen, limit):
+def play(white, black, fen, limit, win_cp=700, win_plies=6):
     """Returns white's score. Both engines must agree for any adjudication."""
     b = chess.Board(fen)
     white.new(); black.new()
@@ -91,10 +92,10 @@ def play(white, black, fen, limit):
         if b.is_insufficient_material():
             return 0.5
         s = 0 if sc is None else (sc if not b.turn else -sc)  # white view
-        win = (win + 1 if win > 0 else 1) if s >= 700 else (win - 1 if win < 0 else -1) if s <= -700 else 0
+        win = (win + 1 if win > 0 else 1) if s >= win_cp else (win - 1 if win < 0 else -1) if s <= -win_cp else 0
         draw = draw + 1 if abs(s) <= 8 and b.fullmove_number >= 40 else 0
-        if win >= 6: return 1.0
-        if win <= -6: return 0.0
+        if win >= win_plies: return 1.0
+        if win <= -win_plies: return 0.0
         if draw >= 12: return 0.5
         if len(moves) > 400: return 0.5
 
