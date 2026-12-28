@@ -1,0 +1,153 @@
+diff --git a/src/search.cpp b/src/search.cpp
+index b7e6329..a29eecd 100644
+--- a/src/search.cpp
++++ b/src/search.cpp
+@@ -17,6 +17,13 @@
+ */
+ 
+ #include "search.h"
++#include "tune.h"
++#include <fstream>
++#include <cstring>
++#include <mutex>
++#include <iostream>
++#include <cstdlib>
++#include <vector>
+ 
+ #include <algorithm>
+ #include <array>
+@@ -66,7 +73,49 @@ void syzygy_extend_pv(const OptionsMap&            options,
+ 
+ using namespace Search;
+ 
++// Stock Orca: learned priors for the move-ordering histories. Stockfish starts
++// each game with constant tables; we start from averages over self-play.
++int PriorMain = 100, PriorCapt = 100, PriorCont = 100, PriorCorr = 100, PriorPawn = 100;
++TUNE(SetRange(0, 400), PriorMain, PriorCapt, PriorCont, PriorCorr, PriorPawn);
++
+ namespace {
++constexpr usize P_MAIN = 2 * 65536, P_CAPT = 16 * 64 * 8, P_CONT = 4 * 1024 * 1024,
++                P_CORR = 1024 * 1024, P_PAWN = 1024;
++constexpr usize P_ALL  = P_MAIN + P_CAPT + P_CONT + P_CORR + P_PAWN;
++
++struct Prior {
++    std::vector<i16> d;  // deltas from Stockfish's constants
++    Prior() {
++        if (const char* f = std::getenv("ORCA_PRIOR"))
++        {
++            d.resize(P_ALL);
++            std::ifstream in(f, std::ios::binary);
++            in.read(reinterpret_cast<char*>(d.data()), P_ALL * 2);
++            if (!in)
++                std::cerr << "bad prior\n", std::exit(1);
++        }
++    }
++};
++const Prior& prior() {
++    static Prior p;
++    return p;
++}
++
++// Collector: running sums of (value - constant) over sampled searches
++struct Collector {
++    std::vector<i64> sum;
++    i64              n = 0;
++    const char*      f = std::getenv("ORCA_COLLECT");
++    ~Collector() {
++        if (f && n)
++        {
++            std::ofstream o(f, std::ios::binary);
++            o.write(reinterpret_cast<char*>(&n), 8);
++            o.write(reinterpret_cast<char*>(sum.data()), sum.size() * 8);
++        }
++    }
++};
++Collector collector;
+ 
+ constexpr u64 NODES_LIMIT_OUTPUT = 10'000'000;
+ 
+@@ -192,6 +241,42 @@ void Search::Worker::start_searching() {
+ 
+     accumulatorStack.reset();
+ 
++    if (collector.f)
++    {
++        static PRNG rng(now() | 1);
++        if (rng.rand<u64>() % 12 == 0)
++        {
++            auto& S = collector.sum;
++            S.resize(2 * P_ALL);
++            collector.n++;
++            i64* q = S.data();
++            auto put = [&](int v) { *q += v; q[P_ALL] += v != 0; ++q; };
++            for (int c = 0; c < 2; ++c)
++                for (int i = 0; i < 65536; ++i)
++                    put(int(mainHistory[c][i]) + 5);
++            for (auto& a : captureHistory)
++                for (auto& b : a)
++                    for (auto& c : b)
++                        put(int(c) + 742);
++            for (int a = 0; a < 2; ++a)
++                for (int b = 0; b < 2; ++b)
++                    for (auto& t : continuationHistory[a][b])
++                        for (auto& h : t)
++                            for (auto& x : h)
++                                for (auto& y : x)
++                                    put(int(y) + 586);
++            for (auto& t : continuationCorrectionHistory)
++                for (auto& h : t)
++                    for (auto& x : h)
++                        for (auto& y : x)
++                            put(int(y) - 5);
++            const auto& pe = sharedHistory.pawn_entry(rootPos);
++            for (auto& x : pe)
++                for (auto& y : x)
++                    put(int(y) + 1338);
++        }
++    }
++
+     // Non-main threads go directly to iterative_deepening()
+     if (!is_mainthread())
+     {
+@@ -712,6 +797,41 @@ void Search::Worker::clear() {
+     for (usize i = 1; i < reductions.size(); ++i)
+         reductions[i] = int(2872 / 128.0 * std::log(i));
+ 
++    // Stock Orca: start from learned tables. Scaling is cached so that a new
++    // game costs a copy, like the constant fills above.
++    if (const auto& P = prior().d; !P.empty())
++    {
++        static std::vector<i16> c;
++        static int              key[5] = {-1, -1, -1, -1, -1};
++        const int  now_[5] = {PriorMain, PriorCapt, PriorCont, PriorCorr, PriorPawn};
++        const usize len[5] = {P_MAIN, P_CAPT, P_CONT, P_CORR, P_PAWN};
++        const int  base[5] = {-5, -742, -586, 5, -1338}, lim[5] = {7183, 10692, 30000, 1024, 8192};
++        static std::mutex m;
++        std::lock_guard   lock(m);
++        c.resize(P_ALL);
++        for (usize k = 0, o = 0; k < 5; o += len[k++])
++            if (key[k] != now_[k])
++            {
++                for (usize i = o; i < o + len[k]; ++i)
++                    c[i] = i16(std::clamp(base[k] + P[i] * now_[k] / 100, -lim[k], lim[k]));
++                key[k] = now_[k];
++            }
++        static_assert(sizeof(mainHistory) == P_MAIN * 2 && sizeof(captureHistory) == P_CAPT * 2
++                      && sizeof(continuationHistory) == P_CONT * 2
++                      && sizeof(continuationCorrectionHistory) == P_CORR * 2);
++        const i16* q = c.data();
++        std::memcpy(static_cast<void*>(&mainHistory), q, P_MAIN * 2), q += P_MAIN;
++        std::memcpy(static_cast<void*>(&captureHistory), q, P_CAPT * 2), q += P_CAPT;
++        if (numaThreadIdx == 0)
++            std::memcpy(static_cast<void*>(&continuationHistory), q, P_CONT * 2);
++        q += P_CONT;
++        std::memcpy(static_cast<void*>(&continuationCorrectionHistory), q, P_CORR * 2), q += P_CORR;
++        const usize n = sharedHistory.pawnHistory.get_size();
++        const usize e = numaThreadIdx + 1 == numaTotal ? n : (numaThreadIdx + 1) * n / numaTotal;
++        for (usize i = numaThreadIdx * n / numaTotal; i < e; ++i)
++            std::memcpy(static_cast<void*>(&sharedHistory.pawnHistory[i]), q, P_PAWN * 2);
++    }
++
+     refreshTable.clear(network[numaAccessToken]);
+ }
+ 

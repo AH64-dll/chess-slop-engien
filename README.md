@@ -8,6 +8,8 @@ A reproducible scientific investigation attempting to beat **Stockfish 19** (`+1
 
 **Outcome:** Empirically proven roadblock for both CPU-only Stockfish wrappers/caches/schedulers and bolt-on consumer-GPU Transformer hybrids (Lc0 `BT3-768x15x24h` on RTX 4050) against Stockfish 19 — while demonstrating real shallow-search synergy and a **+109 Elo** gain for uncertainty-gated hybrid search (`TVTS`) over pure BT3 MCTS at lower wattage.
 
+**New: [Stock Orca](stockorca/README.md)**, a Stockfish 19 derivative for very small budgets: +19.7 Elo (95% CI +11.2 to +28.1, 4,000 games) at 2,500 nodes per move. Equal-time results are still inconclusive.
+
 - **For AI agents continuing this research:** [Agent Handoff (`AGENTS.md`)](AGENTS.md) · [Research Skill (`SKILL.md`)](.agents/skills/chess-engine-research/SKILL.md) · [Experiments Ledger](.agents/skills/chess-engine-research/references/experiments-ledger.md) · [Gotchas & Methodology](.agents/skills/chess-engine-research/references/gotchas-and-methodology.md)
 - **Full scientific write-up:** [Complete experimental results & roadblock assessment (`RESULTS.md`)](RESULTS.md)
 - **Theory & architecture:** [Reviewed architecture & +100 Elo criteria (`ARCHITECTURE.md`)](ARCHITECTURE.md) · [Initial proposal & energy protocol (`RESEARCH.md`)](RESEARCH.md) · [Search study (`SEARCH.md`)](SEARCH.md) · [Evaluation study (`EVALUATION.md`)](EVALUATION.md)

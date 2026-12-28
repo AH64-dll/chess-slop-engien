@@ -1,0 +1,4 @@
+#!/bin/sh
+# UCI launcher: Stock Orca with its learned prior. Without the prior it is stock Stockfish.
+W=$(cd "$(dirname "$0")/../.work" && pwd)
+ORCA_PRIOR="$W/prior.bin" exec "$W/orca" "$@"
