@@ -3,8 +3,12 @@ theta+c*d and theta-c*d. State is checkpointed; the Polyak average is kept.
 
 For every parameter the run also keeps z, the significance of "the side with the higher
 value scored better" over all games. With ~150 parameters most of the final movement is
-noise, so <state>.best holds the average shrunk by max(0, 1 - 1/z^2) (James-Stein)."""
-import argparse, json, math, multiprocessing as mp, os, random, time
+noise, so <state>.best holds the average shrunk by max(0, 1 - 1/z^2) (James-Stein).
+
+The gradient is that of an engine whose constants are ALL shaken at once. Check first
+how much strength that costs: it was 150 Elo until the weights of two blends were tied
+(see parametrize.py), and the tuner then learned what suits a broken engine."""
+import argparse, json, math, multiprocessing as mp, os, queue, random, time
 from arena import Engine, play, openings
 
 
@@ -14,8 +18,9 @@ def worker(k, a, env, fixed, tq, rq):
     while True:
         t = tq.get()
         if t is None: break
-        i, p, m, lim = t; A.set(p); B.set(m); f = next(gen)
-        rq.put((i, 2 * (play(A, B, f, lim, a.win_cp, 4) - play(B, A, f, lim, a.win_cp, 4))))  # wins - losses, in [-2, 2]
+        i, p, m, lim = t; A.set(p); B.set(m); f = next(gen); A.spent = B.spent = 0
+        r = 2 * (play(A, B, f, lim, a.win_cp, 4) - play(B, A, f, lim, a.win_cp, 4))  # wins - losses, in [-2, 2]
+        rq.put((i, r - a.cost * math.log2(A.spent / B.spent)))
     A.quit(); B.quit()
 
 
@@ -26,6 +31,7 @@ def main():
     q.add_argument('--prior', default='', help='short for --env ORCA_PRIOR=FILE')
     q.add_argument('--env', nargs='*', default=[]); q.add_argument('--fixed', nargs='*', default=[])
     q.add_argument('--win-cp', type=int, default=500); q.add_argument('--cscale', type=float, default=1.)
+    q.add_argument('--cost', type=float, default=0., help='what twice the CPU time must bring, in wins - losses per pair; 1.3 is the rate of a plain larger budget')
     q.add_argument('--seed', type=int, default=50); a = q.parse_args()
     spec = {n: [v[0], v[1] * a.cscale, v[2], v[3]] for n, v in json.load(open(a.params)).items()}  # name: [start, c, lo, hi]
     N = list(spec); x0 = {n: spec[n][0] / spec[n][1] for n in N}; x = dict(x0); avg = dict(x)
@@ -48,9 +54,15 @@ def main():
         P, M = ({n: rnd(clip(n, (x[n] + g * d[n]) * spec[n][1])) for n in N} for g in (1, -1))
         pend[sent] = d; tq.put((sent, P, M, rng.choice(lims))); sent += 1
 
+    def result():
+        while True:
+            try: return rq.get(timeout=60)
+            except queue.Empty:  # a paused machine is fine, a dead worker is not
+                if any(p.exitcode is not None for p in ps): [p.terminate() for p in ps]; raise SystemExit('a worker died')
+
     for _ in range(W + 1): send()
     while it < a.pairs:
-        i, r = rq.get(timeout=600); d = pend.pop(i); it += 1; R2 += r * r
+        i, r = result(); d = pend.pop(i); it += 1; R2 += r * r
         g = a.r * (1.1 / (it / a.pairs + .1)) ** .5
         for n in N:
             S[n] += r * d[n]

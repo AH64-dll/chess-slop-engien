@@ -1,0 +1,179 @@
+diff --git a/src/engine.cpp b/src/engine.cpp
+index bde00d7..092f1a2 100644
+--- a/src/engine.cpp
++++ b/src/engine.cpp
+@@ -418,3 +418,68 @@ std::string Engine::thread_allocation_information_as_string() const {
+     return ss.str();
+ }
+ }
++
++#include <fstream>
++#include "movegen.h"
++namespace Stockfish {
++
++// Labels sampled positions with the best move of a search of so many nodes. One record each,
++// see policy.py: the network's features, then all quiet moves with their history scores.
++void Engine::policydata(const std::string& in, const std::string& out, int nodes) {
++    constexpr int Moves = 56;
++    struct {
++        alignas(64) u8 features[1024];
++        u8  bucket, n, best, depth;
++        i16 to[Moves], hist[Moves];
++        u8  from[Moves];
++    } r;
++    static_assert(offsetof(decltype(r), from) == 1252);
++
++    std::ifstream f(in);
++    std::ofstream o(out, std::ios::binary);
++    std::string   line;
++    usize         seen = 0, kept = 0;
++    updateContext.onUpdateFull = [](const auto&) {};
++    updateContext.onBestmove   = [](auto, auto) {};
++    while (std::getline(f, line))
++    {
++        std::istringstream is(line);
++        std::string        fen, depth, tok;
++        std::getline(is, fen, '|');
++        std::getline(is, depth, '|');
++        ++seen;
++        set_position(fen, {});
++        Search::LimitsType lim;
++        lim.startTime = now();
++        lim.nodes     = nodes;
++        go(lim);
++        wait_for_search_finished();
++        auto&       w    = *threads.main_thread()->worker;
++        const Move  best = w.rootMoves[0].pv[0];
++        const Color us   = pos.side_to_move();
++        const int   flip = (us == BLACK ? 56 : 0) ^ (file_of(pos.square<KING>(us)) >= FILE_E ? 7 : 0);
++        std::memset(&r, 0, sizeof(r));
++        r.best = 255;  // the best move is not a quiet one
++        while (is >> tok && r.n < Moves)
++        {
++            const usize c = tok.find(':');
++            const Move  m(u16(std::stoi(tok.substr(0, c))));
++            r.to[r.n]   = i16((type_of(pos.moved_piece(m)) - 1) * 64 + (int(m.to_sq()) ^ flip));
++            r.from[r.n] = u8(int(m.from_sq()) ^ flip);
++            r.hist[r.n] = i16(std::clamp(std::stoi(tok.substr(c + 1)) / 8, -32767, 32767));
++            if (m == best)
++                r.best = r.n;
++            ++r.n;
++        }
++        if (r.best == 255 || (is >> tok))
++            continue;
++        r.bucket = u8((pos.count<ALL_PIECES>() - 1) / 4);
++        r.depth  = u8(std::stoi(depth));
++        w.features(r.features);
++        o.write(reinterpret_cast<const char*>(&r), 1308);
++        ++kept;
++    }
++    std::cerr << kept << " of " << seen << " positions have a quiet best move" << std::endl;
++}
++
++}
+diff --git a/src/engine.h b/src/engine.h
+index f031459..98d8cf2 100644
+--- a/src/engine.h
++++ b/src/engine.h
+@@ -67,6 +67,7 @@ class Engine {
+     std::variant<u64, PositionSetError> perft(const std::string& fen, Depth depth, bool isChess960);
+ 
+     // non blocking call to start searching
++    void policydata(const std::string& in, const std::string& out, int nodes);
+     void go(Search::LimitsType&);
+     // non blocking call to stop searching
+     void stop();
+diff --git a/src/movepick.h b/src/movepick.h
+index d4f4973..cbef940 100644
+--- a/src/movepick.h
++++ b/src/movepick.h
+@@ -57,6 +57,7 @@ class MovePicker {
+     // How far the last quiet move returned was behind the best one of the node
+     int gap() const { return top - (cur - 1)->value; }
+     Move next_move();
++    int  last_value() const { return (cur - 1)->value; }
+     void skip_quiet_moves();
+ 
+    private:
+diff --git a/src/search.cpp b/src/search.cpp
+index 009244e..ab43ce1 100644
+--- a/src/search.cpp
++++ b/src/search.cpp
+@@ -1360,6 +1360,26 @@ moves_loop:  // When in check, search starts here
+       (ss - 4)->continuationHistory, (ss - 5)->continuationHistory, (ss - 6)->continuationHistory};
+ 
+ 
++    // Write down one node in a hundred: position and history score of every quiet move
++    static std::FILE* sample = std::getenv("ORCA_SAMPLE")
++                               ? std::fopen((std::string(std::getenv("ORCA_SAMPLE")) + "."
++                                             + std::to_string(now()) + "." + std::to_string(usize(this) >> 12)).c_str(), "wb")
++                               : nullptr;
++    static PRNG dice(now() * 2 + 1);
++    if (sample && depth >= 2 && !rootNode && !excludedMove && !ss->inCheck && dice.rand<u64>() % 100 == 0)
++    {
++        MovePicker  all(pos, Move::none(), depth, &mainHistory, &lowPlyHistory, &captureHistory, contHist,
++                        &sharedHistory, ss->ply);
++        std::string line = pos.fen() + "|" + std::to_string(depth) + "|";
++        int         n    = 0;
++        for (Move m; (m = all.next_move()) != Move::none();)
++            if (pos.legal(m) && !pos.capture_stage(m))
++                line += std::to_string(m.raw()) + ":" + std::to_string(all.last_value()) + " ", ++n;
++        line += "\n";
++        if (n > 1)
++            std::fwrite(line.data(), 1, line.size(), sample);
++    }
++
+     MovePicker mp(pos, ttData.move, depth, &mainHistory, &lowPlyHistory, &captureHistory, contHist,
+                   &sharedHistory, ss->ply);
+ 
+@@ -2209,6 +2229,11 @@ TimePoint Search::Worker::elapsed() const {
+ 
+ // Evaluate the current position of the game tree, from the point of view of
+ // the side to move.
++void Search::Worker::features(u8* out) {
++    accumulatorStack.reset();
++    network[numaAccessToken].transform(rootPos, accumulatorStack, refreshTable, out);
++}
++
+ Value Search::Worker::evaluate(const Position& pos) {
+     return Eval::evaluate(network[numaAccessToken], pos, accumulatorStack, refreshTable,
+                           optimism[pos.side_to_move()]);
+diff --git a/src/search.h b/src/search.h
+index a544f2b..4370791 100644
+--- a/src/search.h
++++ b/src/search.h
+@@ -349,6 +349,7 @@ class Worker {
+     bool is_mainthread() const { return threadIdx == 0; }
+ 
+     void ensure_network_replicated();
++    void features(u8* out);
+ 
+     // Public because they need to be updatable by the stats
+     ButterflyHistory mainHistory;
+@@ -366,7 +367,7 @@ class Worker {
+     SharedHistories& sharedHistory;
+     ContinuationHistory (&continuationHistory)[2][2];
+ 
+-   private:
++   public:
+     bool iterative_deepening();
+ 
+     void do_move(Position& pos, const Move move, StateInfo& st, Stack* const ss);
+diff --git a/src/uci.cpp b/src/uci.cpp
+index 87c959e..9c7ebe2 100644
+--- a/src/uci.cpp
++++ b/src/uci.cpp
+@@ -150,6 +150,13 @@ void UCIEngine::loop() {
+         }
+         else if (token == "position")
+             position(is);
++        else if (token == "policydata")
++        {
++            std::string in, out;
++            int         nodes;
++            is >> in >> out >> nodes;
++            engine.policydata(in, out, nodes);
++        }
+         else if (token == "ucinewgame")
+             engine.search_clear();
+         else if (token == "isready")

@@ -1,4 +1,4 @@
 #!/bin/sh
-# UCI launcher: Stock Orca with its learned prior. Without the prior it is stock Stockfish.
+# UCI launcher: Stock Orca with its learned tables. Without them it plays like a weaker Stockfish.
 W=$(cd "$(dirname "$0")/../.work" && pwd)
-ORCA_PRIOR="$W/prior.bin" exec "$W/orca" "$@"
+ORCA_PRIOR="$W/prior.bin" ORCA_POLICY="$W/policy.bin" exec "$W/orca" "$@"

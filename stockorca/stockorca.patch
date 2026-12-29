@@ -1,5 +1,554 @@
+diff --git a/src/engine.cpp b/src/engine.cpp
+index 3179efa..9197974 100644
+--- a/src/engine.cpp
++++ b/src/engine.cpp
+@@ -110,6 +110,10 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
+ 
+     options.add("nodestime", Option(0, 0, 10000));
+ 
++    // Stock Orca: with a fixed budget per move, spend all of it only on moves that need it.
++    // 0 always spends everything, 100 is tuned for the most strength per unit of CPU time.
++    options.add("SaveEnergy", Option(0, 0, 100));
++
+     options.add("UCI_Chess960", Option(false));
+ 
+     options.add("UCI_LimitStrength", Option(false));
+@@ -152,7 +156,8 @@ Engine::perft(const std::string& fen, Depth depth, bool isChess960) {
+ 
+ void Engine::go(Search::LimitsType& limits) {
+     assert(limits.perft == 0);
+-    verify_network();
++    if (announce_network)
++        verify_network();
+ 
+     threads.start_thinking(options, pos, states, limits);
+ }
+@@ -214,6 +219,18 @@ std::optional<PositionSetError> Engine::set_position(const std::string&
+     return std::nullopt;
+ }
+ 
++// Plays one more move after set_position()
++bool Engine::play(const std::string& move) {
++    if (!states.get())
++        states = threads.take_setup_states();
++    const auto m = states.get() ? UCIEngine::to_move(pos, move) : Move::none();
++    if (m == Move::none())
++        return false;
++    states->emplace_back();
++    pos.do_move(m, states->back());
++    return true;
++}
++
+ // modifiers
+ 
+ bool Engine::set_numa_config_from_option(const std::string& o) {
+diff --git a/src/engine.h b/src/engine.h
+index c4c0578..8c2d1c9 100644
+--- a/src/engine.h
++++ b/src/engine.h
+@@ -76,6 +76,7 @@ class Engine {
+     // set a new position, moves are in UCI format
+     std::optional<PositionSetError> set_position(const std::string&              fen,
+                                                  const std::vector<std::string>& moves);
++    bool play(const std::string& move);
+ 
+     // modifiers
+ 
+@@ -103,6 +104,9 @@ class Engine {
+ 
+     void trace_eval() const;
+ 
++    // Check and report the network at the next go()
++    bool announce_network = true;
++
+     const OptionsMap& get_options() const;
+     OptionsMap&       get_options();
+ 
+diff --git a/src/history.h b/src/history.h
+index 53883dd..dc1d4ec 100644
+--- a/src/history.h
++++ b/src/history.h
+@@ -41,6 +41,15 @@ constexpr int CORRHIST_BASE_SIZE       = UINT_16_HISTORY_SIZE;
+ constexpr int CORRECTION_HISTORY_LIMIT = 1024;
+ constexpr int LOW_PLY_HISTORY_SIZE     = 5;
+ 
++// Stock Orca: leave out the continuation histories three or more plies back. They
++// need millions of nodes to fill; at a few thousand they are not worth the cache
++// misses. Build with -DORCA_STOCK to keep them (and Stockfish's exact search).
++#ifdef ORCA_STOCK
++constexpr bool ORCA_TINY = false;
++#else
++constexpr bool ORCA_TINY = true;
++#endif
++
+ static_assert((PAWN_HISTORY_BASE_SIZE & (PAWN_HISTORY_BASE_SIZE - 1)) == 0,
+               "PAWN_HISTORY_BASE_SIZE has to be a power of 2");
+ 
+@@ -125,11 +134,11 @@ struct DynStats {
+ // during the current search, and is used for reduction and move ordering decisions.
+ // It uses 2 tables (one for each color) indexed by the move's from and to squares,
+ // see https://www.chessprogramming.org/Butterfly_Boards
+-using ButterflyHistory = Stats<i16, 7183, COLOR_NB, UINT_16_HISTORY_SIZE>;
++using ButterflyHistory = Stats<i16, 7183, COLOR_NB, Move::HIST_INDEX_NB>;
+ 
+ // LowPlyHistory is addressed by ply and move's from and to squares, used
+ // to improve move ordering near the root
+-using LowPlyHistory = Stats<i16, 7183, LOW_PLY_HISTORY_SIZE, UINT_16_HISTORY_SIZE>;
++using LowPlyHistory = Stats<i16, 7183, LOW_PLY_HISTORY_SIZE, Move::HIST_INDEX_NB>;
+ 
+ // CapturePieceToHistory is addressed by a move's [piece][to][captured piece type]
+ using CapturePieceToHistory = Stats<i16, 10692, PIECE_NB, SQUARE_NB, PIECE_TYPE_NB>;
+diff --git a/src/misc.h b/src/misc.h
+index 9a557c8..3794667 100644
+--- a/src/misc.h
++++ b/src/misc.h
+@@ -24,6 +24,7 @@
+ #include <atomic>
+ #include <cassert>
+ #include <chrono>
++#include <ctime>
+ #include <cstddef>
+ #include <cstdint>
+ #include <exception>  // IWYU pragma: keep
+@@ -151,6 +152,24 @@ void dbg_clear();
+ 
+ using TimePoint = std::chrono::milliseconds::rep;  // A value in milliseconds
+ static_assert(sizeof(TimePoint) == sizeof(i64), "TimePoint should be 64 bits");
++inline i64 thread_cpu_us() {
++#if defined(CLOCK_THREAD_CPUTIME_ID)
++    timespec t;
++    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
++    return i64(t.tv_sec) * 1000000 + t.tv_nsec / 1000;
++#else
++    return std::chrono::duration_cast<std::chrono::microseconds>(
++             std::chrono::steady_clock::now().time_since_epoch())
++      .count();
++#endif
++}
++
++inline i64 wall_us() {
++    return std::chrono::duration_cast<std::chrono::microseconds>(
++             std::chrono::steady_clock::now().time_since_epoch())
++      .count();
++}
++
+ inline TimePoint now() {
+     return std::chrono::duration_cast<std::chrono::milliseconds>(
+              std::chrono::steady_clock::now().time_since_epoch())
+diff --git a/src/movepick.cpp b/src/movepick.cpp
+index b97508a..f0c4c61 100644
+--- a/src/movepick.cpp
++++ b/src/movepick.cpp
+@@ -194,6 +194,12 @@ MovePicker::MovePicker(const Position& p, Move ttm, int th, const CapturePieceTo
+ template<GenType Type>
+ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
+ 
++    // All policy scores at once, written past the end of a block of four at most
++    [[maybe_unused]] int pol[Type == QUIETS ? MAX_MOVES + 4 : 1];
++    if constexpr (Type == QUIETS)
++        if (policy)
++            policy->scores(pos, ml.begin(), int(ml.size()), pol);
++
+     static_assert(Type == CAPTURES || Type == QUIETS || Type == EVASIONS, "Wrong type");
+ 
+     Color us = pos.side_to_move();
+@@ -222,19 +228,25 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
+         const Piece     capturedPiece = pos.piece_on(to);
+ 
+         if constexpr (Type == CAPTURES)
++        {
+             m.value = (*captureHistory)[pc][to][type_of(capturedPiece)]
+                     + 7 * int(PieceValue[capturedPiece]);
++            m.value += 0 * (to == last);  // recapture
++        }
+ 
+         else if constexpr (Type == QUIETS)
+         {
+             // histories
+-            m.value = 2 * (*mainHistory)[us][m.raw()];
++            m.value = 2 * (*mainHistory)[us][m.hist()];
+             m.value += 2 * sharedHistory->pawn_entry(pos)[pc][to];
+             m.value += (*continuationHistory[0])[pc][to];
+             m.value += (*continuationHistory[1])[pc][to];
+-            m.value += (*continuationHistory[2])[pc][to];
+-            m.value += (*continuationHistory[3])[pc][to];
+-            m.value += (*continuationHistory[5])[pc][to];
++            if constexpr (!ORCA_TINY)
++            {
++                m.value += (*continuationHistory[2])[pc][to];
++                m.value += (*continuationHistory[3])[pc][to];
++                m.value += (*continuationHistory[5])[pc][to];
++            }
+ 
+             // bonus for checks
+             m.value += ((pos.check_squares(pt) & to) && pos.see_ge(m, -75)) * 16384;
+@@ -245,8 +257,13 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
+             m.value += PieceValue[pt] * v;
+ 
+ 
++            if (policy)
++                m.value += pol[it - 1 - cur] * (1024 + 0 * std::min(depth, 12)) / 256;  // kPolW
++
++            m.value += 0 * (m == killers[0]) + 0 * (m == killers[1]);
++
+             if (ply < LOW_PLY_HISTORY_SIZE)
+-                m.value += 8 * (*lowPlyHistory)[ply][m.raw()] / (1 + ply);
++                m.value += 8 * (*lowPlyHistory)[ply][m.hist()] / (1 + ply);
+         }
+ 
+         else  // Type == EVASIONS
+@@ -254,7 +271,7 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
+             if (pos.capture_stage(m))
+                 m.value = PieceValue[capturedPiece] + (1 << 28);
+             else
+-                m.value = (*mainHistory)[us][m.raw()] + (*continuationHistory[0])[pc][to];
++                m.value = (*mainHistory)[us][m.hist()] + (*continuationHistory[0])[pc][to];
+         }
+     }
+     return it;
+@@ -272,6 +289,43 @@ Move MovePicker::select(Pred filter) {
+     return Move::none();
+ }
+ 
++// Stock Orca: next_move() is called for every move tried but a list is made once per
++// node, so keep the list making out of its frame.
++template<GenType Type>
++#if defined(__GNUC__)
++__attribute__((noinline))
++#endif
++void MovePicker::fill() {
++    MoveList<Type> ml(pos);
++    int            limit = std::numeric_limits<int>::min();
++
++    if constexpr (Type == QUIETS)
++    {
++        if (policy)
++            policy->prepare(pos);
++
++        endCur = endGenerated = score<QUIETS>(ml);
++
++        top = std::numeric_limits<int>::min();
++        for (const ExtMove* m = cur; m < endCur; ++m)
++            top = std::max(top, m->value);
++
++        limit = -3560 * depth;
++    }
++    else if constexpr (Type == CAPTURES)
++    {
++        cur = endBadCaptures = moves;
++        endCur = endCaptures = score<CAPTURES>(ml);
++    }
++    else
++    {
++        cur    = moves;
++        endCur = endGenerated = score<EVASIONS>(ml);
++    }
++
++    partial_insertion_sort(cur, endCur, limit);
++}
++
+ // This is the most important method of the MovePicker class. We emit one
+ // new pseudo-legal move on every call until there are no more moves left,
+ // picking the move with the highest score from a list of generated moves.
+@@ -291,16 +345,10 @@ top:
+ 
+     case CAPTURE_INIT :
+     case PROBCUT_INIT :
+-    case QCAPTURE_INIT : {
+-        MoveList<CAPTURES> ml(pos);
+-
+-        cur = endBadCaptures = moves;
+-        endCur = endCaptures = score<CAPTURES>(ml);
+-
+-        partial_insertion_sort(cur, endCur, std::numeric_limits<int>::min());
++    case QCAPTURE_INIT :
++        fill<CAPTURES>();
+         ++stage;
+         goto top;
+-    }
+ 
+     case GOOD_CAPTURE :
+         if (select([&]() {
+@@ -316,13 +364,7 @@ top:
+ 
+     case QUIET_INIT :
+         if (!skipQuiets)
+-        {
+-            MoveList<QUIETS> ml(pos);
+-
+-            endCur = endGenerated = score<QUIETS>(ml);
+-
+-            partial_insertion_sort(cur, endCur, -3560 * depth);
+-        }
++            fill<QUIETS>();
+ 
+         ++stage;
+         [[fallthrough]];
+@@ -355,16 +397,10 @@ top:
+ 
+         return Move::none();
+ 
+-    case EVASION_INIT : {
+-        MoveList<EVASIONS> ml(pos);
+-
+-        cur    = moves;
+-        endCur = endGenerated = score<EVASIONS>(ml);
+-
+-        partial_insertion_sort(cur, endCur, std::numeric_limits<int>::min());
++    case EVASION_INIT :
++        fill<EVASIONS>();
+         ++stage;
+         [[fallthrough]];
+-    }
+ 
+     case EVASION :
+     case QCAPTURE :
+diff --git a/src/movepick.h b/src/movepick.h
+index 34c9fb3..92ae9ef 100644
+--- a/src/movepick.h
++++ b/src/movepick.h
+@@ -20,6 +20,7 @@
+ #define MOVEPICK_H_INCLUDED
+ 
+ #include "history.h"
++#include "policy.h"
+ #include "movegen.h"
+ #include "types.h"
+ 
+@@ -48,6 +49,12 @@ class MovePicker {
+                const SharedHistories*,
+                int);
+     MovePicker(const Position&, Move, int, const CapturePieceToHistory*);
++    void set_policy(Policy::Head* h) { policy = h; }
++    // Stock Orca: quiet moves that refuted a sister node, and the square of the previous
++    // move. A small tree has little else to go by.
++    void set_hints(const Move* k, Square s) { killers[0] = k[0], killers[1] = k[1], last = s; }
++    // How far the last quiet move returned was behind the best one of the node
++    int gap() const { return top - (cur - 1)->value; }
+     Move next_move();
+     void skip_quiet_moves();
+ 
+@@ -56,12 +63,18 @@ class MovePicker {
+     Move select(Pred);
+     template<GenType T>
+     ExtMove* score(const MoveList<T>&);
++    template<GenType T>
++    void fill();
+ 
+     const Position&              pos;
+     const ButterflyHistory*      mainHistory;
+     const LowPlyHistory*         lowPlyHistory;
+     const CapturePieceToHistory* captureHistory;
+     const PieceToHistory**       continuationHistory;
++    Policy::Head*                policy = nullptr;
++    int                          top    = 0;
++    Move                         killers[2] = {Move::none(), Move::none()};
++    Square                       last       = SQ_NONE;
+     const SharedHistories*       sharedHistory;
+     Move                         ttMove;
+     ExtMove *                    cur, *endCur, *endBadCaptures, *endCaptures, *endGenerated;
+diff --git a/src/nnue/network.h b/src/nnue/network.h
+index 4bcae52..d5634f0 100644
+--- a/src/nnue/network.h
++++ b/src/nnue/network.h
+@@ -65,6 +65,12 @@ class Network {
+ 
+     usize get_content_hash() const;
+ 
++    // The activations that feed the layer stacks, for the policy head
++    void transform(const Position& pos, AccumulatorStack& stack, AccumulatorCaches& cache, u8* out) const {
++        NNZInfo<L1> nnz;
++        featureTransformer.transform(pos, stack, cache, out, (pos.count<ALL_PIECES>() - 1) / 4, nnz);
++    }
++
+     NetworkOutput evaluate(const Position&    pos,
+                            AccumulatorStack&  accumulatorStack,
+                            AccumulatorCaches& cache) const;
+diff --git a/src/policy.h b/src/policy.h
+new file mode 100644
+index 0000000..aff7998
+--- /dev/null
++++ b/src/policy.h
+@@ -0,0 +1,177 @@
++// Stock Orca: a move-ordering head that rides on Stockfish's evaluation network.
++// The transformed features (1024 bytes) that the evaluation computes for a node
++// go through one sparse 1024x64 layer; the score of a quiet move is then the dot
++// product of those 64 numbers with an embedding of (piece, to) plus one of
++// (piece, from). Trained to predict the best quiet move given the histories.
++#ifndef ORCA_POLICY_H_INCLUDED
++#define ORCA_POLICY_H_INCLUDED
++
++#include <algorithm>
++#include <cstring>
++
++#include "position.h"
++#include "types.h"
++#if defined(USE_AVX512ICL)
++    #include <immintrin.h>
++#endif
++
++namespace Stockfish::Policy {
++
++constexpr int In = 1024, K = 64, Moves = 384;
++
++struct alignas(64) Weights {
++    i8  w[In / 4][K][4];  // hidden layer, by group of four inputs
++    i8  to[Moves][K];
++    i8  from[Moves][K];
++    i32 bias[8][K];
++    i32 toBias[Moves];
++    i32 fromBias[Moves];
++};
++
++const Weights* weights();  // nullptr when there is no policy
++
++// Half of the positions that ask for the policy come back, mostly in the next
++// iteration. By then their evaluation comes from the TT and their accumulator is
++// not up to date, so remembering the 64 numbers saves more than the layer itself.
++struct Cache {
++    static constexpr usize Size = 2048;
++
++    alignas(64) u8 z[Size][K];
++    Key key[Size];
++
++    void clear() { std::memset(key, 0, sizeof(key)); }
++};
++
++struct alignas(64) Head {
++    using Transform = void (*)(void* ctx, const Position&, u8* out);
++
++    u8             z[K];
++    const Weights* w = nullptr;  // null until computed
++    int            flip;
++
++    // Most nodes never look at a quiet move, so the work waits until one is needed
++    const Weights* pending = nullptr;
++    Transform      transform;
++    void*          ctx;
++    Cache*         cache;
++
++    void prepare(const Position& pos) {
++        if (!pending)
++            return;
++
++        const Color us = pos.side_to_move();
++        flip = (us == BLACK ? 56 : 0) ^ (file_of(pos.square<KING>(us)) >= FILE_E ? 7 : 0);
++        w    = pending;
++        pending = nullptr;
++
++        const Key   key = pos.key();
++        const usize i   = key % Cache::Size;
++        if (cache->key[i] == key)
++        {
++            std::memcpy(z, cache->z[i], K);
++            return;
++        }
++
++        alignas(64) u8 tf[In];
++        transform(ctx, pos, tf);
++        compute(pos, tf);
++        cache->key[i] = key;
++        std::memcpy(cache->z[i], z, K);
++    }
++
++    // tf: the network's transformed features for pos
++    void compute(const Position& pos, const u8* tf) {
++        const int bucket = (pos.count<ALL_PIECES>() - 1) / 4;
++#if defined(USE_AVX512ICL)
++        __m512i acc[4];
++        for (int k = 0; k < 4; ++k)
++            acc[k] = _mm512_load_si512(&w->bias[bucket][k * 16]);
++        for (int i = 0; i < In / 4; i += 16)
++        {
++            const __m512i in = _mm512_load_si512(tf + i * 4);
++            for (u32 m = _mm512_test_epi32_mask(in, in); m; m &= m - 1)
++            {
++                const int     j = i + __builtin_ctz(m);
++                const __m512i x = _mm512_set1_epi32(reinterpret_cast<const i32*>(tf)[j]);
++                for (int k = 0; k < 4; ++k)
++                    acc[k] = _mm512_dpbusd_epi32(acc[k], x, _mm512_load_si512(&w->w[j][k * 16][0]));
++            }
++        }
++        for (int k = 0; k < 4; ++k)
++            _mm_store_si128(reinterpret_cast<__m128i*>(z + k * 16),
++                            _mm512_cvtepi32_epi8(_mm512_min_epi32(
++                              _mm512_max_epi32(_mm512_srai_epi32(acc[k], 6), _mm512_setzero_si512()),
++                              _mm512_set1_epi32(127))));
++#else
++        i32 acc[K];
++        std::memcpy(acc, w->bias[bucket], sizeof(acc));
++        for (int j = 0; j < In / 4; ++j)
++            if (reinterpret_cast<const i32*>(tf)[j])
++                for (int k = 0; k < K; ++k)
++                    for (int b = 0; b < 4; ++b)
++                        acc[k] += tf[j * 4 + b] * w->w[j][k][b];
++        for (int k = 0; k < K; ++k)
++            z[k] = u8(std::clamp(acc[k] >> 6, 0, 127));
++#endif
++    }
++
++    // The same as score() for every move of a list. Moves come grouped by piece, so the
++    // product with the origin square is shared, and four sums are reduced at a time.
++    void scores(const Position& pos, const Move* m, int n, int* out) const {
++#if defined(USE_AVX512ICL)
++        const __m512i x    = _mm512_load_si512(z);
++        __m512i       from = _mm512_setzero_si512();
++        int           last = -1, bias = 0;
++
++        for (int i = 0; i < n; i += 4)
++        {
++            __m512i          s[4] = {};
++            alignas(16) i32 b[4] = {};
++            for (int k = 0; k < 4 && i + k < n; ++k)
++            {
++                const Square fs = m[i + k].from_sq();
++                const int    pt = (type_of(pos.piece_on(fs)) - 1) * 64;
++                if (int(fs) != last)
++                {
++                    last        = int(fs);
++                    const int f = pt + (last ^ flip);
++                    from = _mm512_dpbusd_epi32(_mm512_setzero_si512(), x, _mm512_load_si512(w->from[f]));
++                    bias = w->fromBias[f];
++                }
++                const int t = pt + (int(m[i + k].to_sq()) ^ flip);
++                s[k]        = _mm512_dpbusd_epi32(from, x, _mm512_load_si512(w->to[t]));
++                b[k]        = bias + w->toBias[t];
++            }
++            const __m512i p = _mm512_add_epi32(_mm512_unpacklo_epi32(s[0], s[1]), _mm512_unpackhi_epi32(s[0], s[1]));
++            const __m512i q = _mm512_add_epi32(_mm512_unpacklo_epi32(s[2], s[3]), _mm512_unpackhi_epi32(s[2], s[3]));
++            const __m512i r = _mm512_add_epi32(_mm512_unpacklo_epi64(p, q), _mm512_unpackhi_epi64(p, q));
++            const __m256i h = _mm256_add_epi32(_mm512_castsi512_si256(r), _mm512_extracti64x4_epi64(r, 1));
++            const __m128i g = _mm_add_epi32(_mm256_castsi256_si128(h), _mm256_extracti128_si256(h, 1));
++            _mm_storeu_si128(reinterpret_cast<__m128i*>(out + i), _mm_add_epi32(g, _mm_load_si128(reinterpret_cast<const __m128i*>(b))));
++        }
++#else
++        for (int i = 0; i < n; ++i)
++            out[i] = score(type_of(pos.piece_on(m[i].from_sq())), m[i]);
++#endif
++    }
++
++    // Log-odds of a quiet move, 4096 per nat
++    int score(PieceType pt, Move m) const {
++        const int t = (pt - 1) * 64 + (int(m.to_sq()) ^ flip), f = (pt - 1) * 64 + (int(m.from_sq()) ^ flip);
++        const int b = w->toBias[t] + w->fromBias[f];
++#if defined(USE_AVX512ICL)
++        const __m512i x = _mm512_load_si512(z);
++        __m512i       s = _mm512_dpbusd_epi32(_mm512_setzero_si512(), x, _mm512_load_si512(w->to[t]));
++        return b + _mm512_reduce_add_epi32(_mm512_dpbusd_epi32(s, x, _mm512_load_si512(w->from[f])));
++#else
++        int s = b;
++        for (int k = 0; k < K; ++k)
++            s += z[k] * (w->to[t][k] + w->from[f][k]);
++        return s;
++#endif
++    }
++};
++
++}  // namespace Stockfish::Policy
++
++#endif
 diff --git a/src/search.cpp b/src/search.cpp
-index b7e6329..a29eecd 100644
+index b7e6329..91ec4ce 100644
 --- a/src/search.cpp
 +++ b/src/search.cpp
 @@ -17,6 +17,13 @@
@@ -16,7 +565,18 @@ index b7e6329..a29eecd 100644
  
  #include <algorithm>
  #include <array>
-@@ -66,7 +73,49 @@ void syzygy_extend_pv(const OptionsMap&            options,
+@@ -52,6 +59,10 @@
+ 
+ namespace Stockfish {
+ 
++// Stock Orca: a search shorter than this prints one info line, at its end. Each
++// extra line costs a flush, a system call and a hash-table scan.
++static constexpr TimePoint QUIET_MS = 20;
++
+ static constexpr std::array<int, 16> lmrDivisor = {3637, 2787, 2761, 2939, 3171, 3347, 3147, 2762,
+                                                    2772, 3106, 3107, 3060, 3112, 2991, 3090, 3542};
+ 
+@@ -66,7 +77,76 @@ void syzygy_extend_pv(const OptionsMap&            options,
  
  using namespace Search;
  
@@ -28,6 +588,33 @@ index b7e6329..a29eecd 100644
  namespace {
 +constexpr usize P_MAIN = 2 * 65536, P_CAPT = 16 * 64 * 8, P_CONT = 4 * 1024 * 1024,
 +                P_CORR = 1024 * 1024, P_PAWN = 1024;
++}  // namespace
++const Policy::Weights* Policy::weights() {
++    static const Policy::Weights* p = [] {
++        const char* f = std::getenv("ORCA_POLICY");
++        if (!f)
++            return static_cast<Policy::Weights*>(nullptr);
++        auto*         q = new Policy::Weights;
++        std::ifstream in(f, std::ios::binary);
++        in.read(reinterpret_cast<char*>(q), sizeof(*q));
++        if (!in)
++            std::cerr << "bad policy\n", std::exit(1);
++        return q;
++    }();
++    return p;
++}
++namespace {
++// The prior file keeps Stockfish's sparse 64K move index; this says which of its
++// entries a colour can reach, so that they map one to one onto Move::hist().
++bool reachable(int raw, int c) {
++    const int from = (raw >> 9) & 7, to = (raw >> 3) & 7, type = raw >> 14;
++    if (type != 1 && (raw >> 12) & 3)
++        return false;
++    return type == 0 ? true
++         : type == 1 ? from == (c ? 1 : 6) && to == (c ? 0 : 7)
++         : type == 2 ? from == (c ? 3 : 4) && to == (c ? 2 : 5)
++                     : from == (c ? 7 : 0) && to == from;
++}
 +constexpr usize P_ALL  = P_MAIN + P_CAPT + P_CONT + P_CORR + P_PAWN;
 +
 +struct Prior {
@@ -66,7 +653,26 @@ index b7e6329..a29eecd 100644
  
  constexpr u64 NODES_LIMIT_OUTPUT = 10'000'000;
  
-@@ -192,6 +241,42 @@ void Search::Worker::start_searching() {
+@@ -113,7 +193,7 @@ void update_correction_history(const Position& pos,
+     const Move  m  = (ss - 1)->currentMove;
+     const Color us = pos.side_to_move();
+ 
+-    constexpr int nonPawnWeight = 186;
++    const int nonPawnWeight = 186;
+     auto&         shared        = workerThread.sharedHistory;
+ 
+     shared.pawn_correction_entry(pos)[us].pawn << bonus;
+@@ -130,6 +210,9 @@ void update_correction_history(const Position& pos,
+     }
+ }
+ 
++// v * k / 1024, rounded, in the form that compilers turn into one instruction per 32 values
++inline i16 shrink(int v, int k) { return i16(((i32(i16(v)) * i32(i16(32 * k)) >> 14) + 1) >> 1); }
++
+ // Add a small random component to draw evaluations to avoid 3-fold blindness
+ Value value_draw(usize nodes) { return VALUE_DRAW - 1 + Value(nodes & 0x2); }
+ Value value_to_tt(Value v, int ply);
+@@ -192,6 +275,42 @@ void Search::Worker::start_searching() {
  
      accumulatorStack.reset();
  
@@ -82,7 +688,7 @@ index b7e6329..a29eecd 100644
 +            auto put = [&](int v) { *q += v; q[P_ALL] += v != 0; ++q; };
 +            for (int c = 0; c < 2; ++c)
 +                for (int i = 0; i < 65536; ++i)
-+                    put(int(mainHistory[c][i]) + 5);
++                    put(reachable(i, c) ? int(mainHistory[c][Move(u16(i)).hist()]) + 5 : 0);
 +            for (auto& a : captureHistory)
 +                for (auto& b : a)
 +                    for (auto& c : b)
@@ -109,13 +715,179 @@ index b7e6329..a29eecd 100644
      // Non-main threads go directly to iterative_deepening()
      if (!is_mainthread())
      {
-@@ -712,6 +797,41 @@ void Search::Worker::clear() {
+@@ -323,11 +442,49 @@ bool Search::Worker::iterative_deepening() {
+     int  searchAgainCounter = 0;
+     bool uciPvSent          = false;
+ 
+-    lowPlyHistory.fill(102);
++    // Stock Orca: this position was two plies deep in our previous search, so its
++    // low-ply statistics can be shifted down instead of forgotten.
++    if (0 && rootPos.game_ply() == lastRootPly + 2)
++    {
++        std::memmove(static_cast<void*>(&lowPlyHistory[0]), &lowPlyHistory[2],
++                     sizeof(lowPlyHistory[0]) * (LOW_PLY_HISTORY_SIZE - 2));
++        for (int p = 0; p < LOW_PLY_HISTORY_SIZE; ++p)
++            for (int i = 0; i < Move::HIST_INDEX_NB; ++i)
++                lowPlyHistory[p][i] =
++                  p < LOW_PLY_HISTORY_SIZE - 2 ? 102 + shrink(lowPlyHistory[p][i] - 102, 512) : 102;
++    }
++    else
++        lowPlyHistory.fill(102);
++    lastRootPly = rootPos.game_ply();
+ 
+     for (Color c : {WHITE, BLACK})
+-        for (int i = 0; i < UINT_16_HISTORY_SIZE; i++)
+-            mainHistory[c][i] = mainHistory[c][i] * 729 / 1024;
++        for (int i = 0; i < Move::HIST_INDEX_NB; i++)
++            mainHistory[c][i] = ORCA_TINY ? shrink(mainHistory[c][i], 729) : mainHistory[c][i] * 729 / 1024;
++
++    const int saveEnergy = int(options["SaveEnergy"]);
++    int       softUsed = 0, windows = 0;
++    softLimit  = 1 << 30;
++    budgetUsed = 0;
++    checkAt    = 0;
++    if (mainThread)
++        mainThread->cpuSlack = 0;
++
++    // Stock Orca: warm start. The hash table still knows this position from our
++    // previous search, so begin a few plies below that instead of at depth 1.
++    if (99 < 64 && multiPV == 1 && !limits.depth && !limits.mate)
++    {
++        auto [ttHit, ttData, ttWriter] = tt.probe(rootPos.key());
++        auto rm = ttHit && ttData.move ? std::find(rootMoves.begin(), rootMoves.end(), ttData.move)
++                                       : rootMoves.end();
++        if (rm != rootMoves.end() && ttData.depth > 99 + 1 && is_valid(ttData.value)
++            && !is_decisive(ttData.value))
++        {
++            std::rotate(rootMoves.begin(), rm, rm + 1);
++            rootMoves[0].averageScore     = ttData.value;
++            rootMoves[0].meanSquaredScore = ttData.value * std::abs(ttData.value);
++            rootDepth                     = ttData.depth - 99 - 1;
++        }
++    }
+ 
+     // Iterative deepening loop until requested to stop or the target depth is reached
+     while (rootDepth + 1 < MAX_PLY && !threads.stop
+@@ -347,7 +504,8 @@ bool Search::Worker::iterative_deepening() {
+         for (usize i = 0; i < rootMoves.size(); ++i)
+         {
+             rootMoves[i].previousScore      = rootMoves[i].score;
+-            rootMoves[i].previousPV         = rootMoves[i].pv;
++            if (i < multiPV || multiPV > 1)
++                rootMoves[i].previousPV = rootMoves[i].pv;
+             rootMoves[i].previousScoreExact = i < multiPV;
+         }
+ 
+@@ -385,8 +543,10 @@ bool Search::Worker::iterative_deepening() {
+             // Start with a small aspiration window and, in the case of a fail
+             // high/low, enlarge the window progressively.
+             int failedHighCnt = 0;
++            windows           = 0;
+             while (true)
+             {
++                ++windows;
+                 // Adjust the effective depth searched, but ensure at least one
+                 // effective increment for every four searchAgain steps (see issue #2717).
+                 Depth adjustedDepth =
+@@ -400,7 +560,8 @@ bool Search::Worker::iterative_deepening() {
+                 // and we want to keep the same order for all the moves except the
+                 // new PV that goes to the front. Note that in the case of MultiPV
+                 // search the already searched PV lines are preserved.
+-                std::stable_sort(rootMoves.begin() + pvIdx, rootMoves.begin() + pvLast);
++                if (!std::is_sorted(rootMoves.begin() + pvIdx, rootMoves.begin() + pvLast))
++                    std::stable_sort(rootMoves.begin() + pvIdx, rootMoves.begin() + pvLast);
+ 
+                 // If search has been stopped, we break immediately. Sorting is
+                 // safe because RootMoves is still valid, although it refers to
+@@ -490,9 +651,11 @@ bool Search::Worker::iterative_deepening() {
+             }
+ 
+             // Sort the PV lines searched so far and update the GUI
+-            std::stable_sort(rootMoves.begin() + pvFirst, rootMoves.begin() + pvIdx + 1);
++            if (pvIdx > pvFirst)
++                std::stable_sort(rootMoves.begin() + pvFirst, rootMoves.begin() + pvIdx + 1);
+ 
+-            if (mainThread && !threads.stop && (pvIdx + 1 == multiPV || nodes > NODES_LIMIT_OUTPUT))
++            if (mainThread && !threads.stop && (pvIdx + 1 == multiPV || nodes > NODES_LIMIT_OUTPUT)
++                && main_manager()->tm.elapsed_time() >= QUIET_MS)
+             {
+                 main_manager()->output_pv(*this, threads, tt, rootDepth);
+                 uciPvSent = (pvIdx + 1 == multiPV);
+@@ -565,6 +728,28 @@ bool Search::Worker::iterative_deepening() {
+             th->worker->bestMoveChanges = 0;
+         }
+ 
++        // Stock Orca: soft budget. A pass that cannot finish rarely changes the move, so an
++        // easy move may stop at the end of a pass instead of using its whole budget. All
++        // amounts are in 1/1024 of the budget; the weights are in tuned.json.
++        if (4096 <= 2048 && saveEnergy && !threads.stop && !mainThread->ponder
++            && (limits.cpuTime || limits.nodes || limits.movetime))
++        {
++            const int used   = mainThread->used(*this);
++            const int stable = std::min(rootDepth - lastBestMoveDepth, 8);
++            const int change = std::min(std::abs(mainThread->iterValue[(iterIdx + 3) & 3] - bestValue), 100);
++            const int far    = std::min(std::abs(int(bestValue)), 1500);
++            const int effort = int(rootMoves[0].effort * 1024 / std::max(u64(1), u64(nodes)));
++
++            const int th = (100 - saveEnergy) * 10 + 4096 + 0 * !stable - 0 * stable - 0 * far / 256
++                         - 0 * (effort - 700) / 256 - 0 * (rootDepth - 9) - 0 * (used - softUsed) / 1024
++                         + 0 * std::min(windows, 6) + 0 * change / 32;
++
++            if (used >= th || rootMoves.size() == 1)
++                threads.stop = true;
++            softLimit = th + 2048;  // inside
++            softUsed  = used;
++        }
++
+         // Do we have time for the next iteration? Can we stop searching now?
+         if (limits.use_time_management() && !threads.stop && !mainThread->stopOnPonderhit)
+         {
+@@ -688,15 +873,20 @@ void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
+ 
+ // Reset histories, usually before a new game
+ void Search::Worker::clear() {
+-    mainHistory.fill(-5);
+-    captureHistory.fill(-742);
++    // Stock Orca: with learned tables these fills would only be overwritten below
++    const bool learned = !prior().d.empty();
++
++    if (!learned)
++        mainHistory.fill(-5), captureHistory.fill(-742);
+ 
+     // Each thread clears its part of the dynamically-sized shared histories.
+     // The constant-size continuation history is initialized by thread 0 of each NUMA node.
+     sharedHistory.correctionHistory.clear_range(-5, numaThreadIdx, numaTotal);
+-    sharedHistory.pawnHistory.clear_range(-1338, numaThreadIdx, numaTotal);
+ 
+-    if (numaThreadIdx == 0)
++    if (!learned)
++        sharedHistory.pawnHistory.clear_range(-1338, numaThreadIdx, numaTotal);
++
++    if (!learned && numaThreadIdx == 0)
+         for (bool inCheck : {false, true})
+             for (StatsType c : {NoCaptures, Captures})
+                 for (auto& to : continuationHistory[inCheck][c])
+@@ -704,14 +894,63 @@ void Search::Worker::clear() {
+                         h.fill(-586);
+ 
+     ttMoveHistory = 0;
++    lastRootPly   = -9;
++    policyCache.clear();
+ 
+-    for (auto& to : continuationCorrectionHistory)
+-        for (auto& h : to)
+-            h.fill(5);
++    if (!learned)
++        for (auto& to : continuationCorrectionHistory)
++            for (auto& h : to)
++                h.fill(5);
+ 
      for (usize i = 1; i < reductions.size(); ++i)
          reductions[i] = int(2872 / 128.0 * std::log(i));
  
 +    // Stock Orca: start from learned tables. Scaling is cached so that a new
 +    // game costs a copy, like the constant fills above.
-+    if (const auto& P = prior().d; !P.empty())
++    if (const auto& P = prior().d; learned)
 +    {
 +        static std::vector<i16> c;
 +        static int              key[5] = {-1, -1, -1, -1, -1};
@@ -125,6 +897,7 @@ index b7e6329..a29eecd 100644
 +        static std::mutex m;
 +        std::lock_guard   lock(m);
 +        c.resize(P_ALL);
++        const bool remap = key[0] != now_[0];
 +        for (usize k = 0, o = 0; k < 5; o += len[k++])
 +            if (key[k] != now_[k])
 +            {
@@ -132,11 +905,21 @@ index b7e6329..a29eecd 100644
 +                    c[i] = i16(std::clamp(base[k] + P[i] * now_[k] / 100, -lim[k], lim[k]));
 +                key[k] = now_[k];
 +            }
-+        static_assert(sizeof(mainHistory) == P_MAIN * 2 && sizeof(captureHistory) == P_CAPT * 2
++        static_assert(sizeof(captureHistory) == P_CAPT * 2
 +                      && sizeof(continuationHistory) == P_CONT * 2
 +                      && sizeof(continuationCorrectionHistory) == P_CORR * 2);
 +        const i16* q = c.data();
-+        std::memcpy(static_cast<void*>(&mainHistory), q, P_MAIN * 2), q += P_MAIN;
++        static std::vector<i16> mh;
++        if (remap)
++        {
++            mh.assign(2 * Move::HIST_INDEX_NB, 0);
++            for (int c2 = 0; c2 < 2; ++c2)
++                for (int i = 0; i < 65536; ++i)
++                    if (reachable(i, c2))
++                        mh[c2 * Move::HIST_INDEX_NB + Move(u16(i)).hist()] = q[c2 * 65536 + i];
++        }
++        static_assert(sizeof(mainHistory) == 2 * Move::HIST_INDEX_NB * 2);
++        std::memcpy(static_cast<void*>(&mainHistory), mh.data(), sizeof(mainHistory)), q += P_MAIN;
 +        std::memcpy(static_cast<void*>(&captureHistory), q, P_CAPT * 2), q += P_CAPT;
 +        if (numaThreadIdx == 0)
 +            std::memcpy(static_cast<void*>(&continuationHistory), q, P_CONT * 2);
@@ -151,3 +934,701 @@ index b7e6329..a29eecd 100644
      refreshTable.clear(network[numaAccessToken]);
  }
  
+@@ -775,7 +1014,7 @@ Value Search::Worker::search(
+                         && (ss - 1)->currentMove == lastIterationIdxPV[ss->ply - 1]));
+ 
+     // Check for the available remaining time
+-    if (is_mainthread())
++    if (nodes.load(std::memory_order_relaxed) >= checkAt && is_mainthread())
+         main_manager()->check_time(*this);
+ 
+     // Used to send selDepth info to GUI (selDepth counts from 1, ply from 0)
+@@ -933,7 +1172,7 @@ Value Search::Worker::search(
+ 
+             // Force check of time on the next occasion
+             if (is_mainthread())
+-                main_manager()->callsCnt = 0;
++                main_manager()->callsCnt = 0, checkAt = 0;
+ 
+             if (err != TB::ProbeState::FAIL)
+             {
+@@ -979,7 +1218,7 @@ Value Search::Worker::search(
+     if (((ss - 1)->currentMove).is_ok() && !(ss - 1)->inCheck && !priorCapture)
+     {
+         int evalDiff = std::clamp(-int((ss - 1)->staticEval + ss->staticEval), -189, 194) + 60;
+-        mainHistory[~us][((ss - 1)->currentMove).raw()] << evalDiff * 11;
++        mainHistory[~us][((ss - 1)->currentMove).hist()] << evalDiff * 11;
+         if (!ttHit && type_of(pos.piece_on(prevSq)) != PAWN
+             && ((ss - 1)->currentMove).type_of() != PROMOTION)
+             sharedHistory.pawn_entry(pos)[pos.piece_on(prevSq)][prevSq] << evalDiff * 13;
+@@ -1014,7 +1253,7 @@ Value Search::Worker::search(
+         assert((ss - 1)->currentMove != Move::null());
+ 
+         // Null move dynamic reduction based on depth
+-        Depth R = 7 + depth / 3 + std::max((ss->staticEval - beta) / 256, 0);
++        Depth R = (2688 + 128 * depth) / 384 + std::max((ss->staticEval - beta) / 256, 0);
+         do_null_move(pos, st, ss);
+ 
+         Value nullValue = -search<NonPV>(pos, ss + 1, -beta, -beta + 1, depth - R, false);
+@@ -1048,7 +1287,7 @@ Value Search::Worker::search(
+     // Step 11. Internal iterative reductions
+     // At sufficient depth, reduce depth for PV/Cut nodes without a TTMove.
+     // (*Scaler) Making IIR more aggressive scales poorly.
+-    if (!ss->followPV && !allNode && depth >= 6 && !ttData.move)
++    if (!ss->followPV && !allNode && depth >= 6 && !ttData.move)  // iir
+         depth--;
+ 
+     // Step 12. ProbCut
+@@ -1111,6 +1350,22 @@ moves_loop:  // When in check, search starts here
+     MovePicker mp(pos, ttData.move, depth, &mainHistory, &lowPlyHistory, &captureHistory, contHist,
+                   &sharedHistory, ss->ply);
+ 
++    // Stock Orca: ask the policy head about the quiet moves. The accumulator it
++    // needs is one that the children of this node need as well.
++    Policy::Head head;
++    if (const auto* pw = Policy::weights(); pw && !ss->inCheck && depth >= 2)  // policy
++    {
++        head.pending   = pw;
++        head.ctx       = this;
++        head.cache     = &policyCache;
++        head.transform = [](void* self, const Position& p, u8* tf) {
++            auto& w = *static_cast<Worker*>(self);
++            w.network[w.numaAccessToken].transform(p, w.accumulatorStack, w.refreshTable, tf);
++        };
++        mp.set_policy(&head);
++    }
++    mp.set_hints(ss->killers, prevSq);
++
+     value = bestValue;
+ 
+     int moveCount = 0;
+@@ -1166,7 +1421,7 @@ moves_loop:  // When in check, search starts here
+         if (!rootNode && pos.non_pawn_material(us) && !is_loss(bestValue))
+         {
+             // Skip quiet moves if movecount exceeds our threshold
+-            if (moveCount >= (3 + depth * depth) / (2 - improving))
++            if ((moveCount + 1) * (32 - 16 * improving) > 48 + 16 * depth * depth)
+                 mp.skip_quiet_moves();
+ 
+             // Reduced depth of the next LMR search
+@@ -1200,15 +1455,21 @@ moves_loop:  // When in check, search starts here
+                 int history = (*contHist[0])[movedPiece][move.to_sq()]
+                             + (*contHist[1])[movedPiece][move.to_sq()]
+                             + sharedHistory.pawn_entry(pos)[movedPiece][move.to_sq()];
++                if (head.w)
++                    history += head.score(type_of(movedPiece), move) * 0 / 256;
+ 
+                 // Continuation history based pruning
+                 if (history < -4136 * depth)
+                     continue;
+ 
+-                history += 69 * mainHistory[us][move.raw()] / 32;
++                // Stock Orca: skip moves that rank far behind the best quiet one
++                if (moveCount > 1 && !ss->inCheck && mp.gap() > 1000000 + 0 * depth)
++                    continue;
++
++                history += 69 * mainHistory[us][move.hist()] / 32;
+ 
+                 // (*Scaler): Generally, lower divisors scale well
+-                lmrDepth += history / lmrDivisor[dIndex];
++                lmrDepth += history * 1024 / (1024 * lmrDivisor[dIndex]);
+ 
+                 Value futilityValue =
+                   ss->staticEval + 119 * lmrDepth + 90 * (ss->staticEval > alpha) + 164;
+@@ -1245,10 +1506,10 @@ moves_loop:  // When in check, search starts here
+         // and lower extension margins scale well.
+         if (!rootNode && move == ttData.move && !excludedMove && depth >= 6 + ss->ttPv
+             && is_valid(ttData.value) && !is_decisive(ttData.value) && (ttData.bound & BOUND_LOWER)
+-            && ttData.depth >= depth - 3 && !is_shuffling(move, ss, pos) && !seekMate)
++            && ttData.depth >= depth - 3 /*se*/ && !is_shuffling(move, ss, pos) && !seekMate)
+         {
+             Value singularBeta  = ttData.value - (59 + 66 * (ss->ttPv && !PvNode)) * depth / 63;
+-            Depth singularDepth = newDepth / 2;
++            Depth singularDepth = newDepth * 512 / 1024;
+ 
+             ss->excludedMove = move;
+             value = search<NonPV>(pos, ss, singularBeta - 1, singularBeta, singularDepth, cutNode);
+@@ -1299,7 +1560,7 @@ moves_loop:  // When in check, search starts here
+             // If the ttMove is assumed to fail high over current beta or
+             // if we are on a cutNode
+             else if (ttData.value >= beta || cutNode)
+-                extension = -3;
++                extension = -(3 + 0);
+         }
+ 
+         u64 nodeCount = rootNode ? u64(nodes) : 0;
+@@ -1319,6 +1580,9 @@ moves_loop:  // When in check, search starts here
+ 
+         // Base reduction offset to compensate for other tweaks
+         r += 697;
++        if (rootNode)
++            r += 0 + 0 * budgetUsed / 1024;
++        r += 0 * budgetUsed / 1024;
+ 
+         r -= moveCount * 65;
+         r -= std::abs(correctionValue) / 26310;
+@@ -1344,15 +1608,22 @@ moves_loop:  // When in check, search starts here
+                           + captureHistory[movedPiece][move.to_sq()][type_of(pos.captured_piece())];
+         else
+             ss->statScore =
+-              (2252 * mainHistory[us][move.raw()] + 1126 * (*contHist[0])[movedPiece][move.to_sq()]
++              (2252 * mainHistory[us][move.hist()] + 1126 * (*contHist[0])[movedPiece][move.to_sq()]
+                + 1093 * (*contHist[1])[movedPiece][move.to_sq()])
+               / 1024;
+ 
+         // Decrease/increase reduction for moves with a good/bad history
++        if (!capture && moveCount > 1 && !ss->inCheck)
++            r += std::min(mp.gap(), 65536) * 0 / 4096;
+         r -= ss->statScore * 439 / 4096;
+ 
+         if (!capture && !is_decisive(alpha))
+-            r += 3 * std::clamp(alpha - eval, -64, 96);
++            r += 48 * std::clamp(alpha - eval, -64, 96) / 16;
++
++        // Stock Orca: more things that a small tree can know about a move
++        r -= 0 * givesCheck + 0 * (move.to_sq() == prevSq)
++           + 0 * (type_of(movedPiece) == PAWN && relative_rank(us, move.to_sq()) >= RANK_6)
++           + 0 * std::clamp(ss->staticEval - (ss - 2)->staticEval, -150, 150) / 64;
+ 
+         // Scale up reductions for expected ALL nodes
+         if (allNode)
+@@ -1447,8 +1718,8 @@ moves_loop:  // When in check, search starts here
+             constexpr u64 Scale          = 32;
+             constexpr u64 ChiNumerator   = 3;
+             constexpr u64 ChiDenominator = 2;   // Chi = 3/2 = 1.5
+-            constexpr u64 MinWeight      = 12;  // 37.5% minimum weight
+-            constexpr u64 MaxWeight      = 24;  // 75% maximum weight
++            const u64     MinWeight      = 12;  // 37.5% minimum weight
++            const u64     MaxWeight      = 24;  // 75% maximum weight
+ 
+             u64 w     = std::clamp((Scale * N * ChiDenominator)
+                                      / (N * ChiDenominator + ChiNumerator * E_prev),
+@@ -1532,8 +1803,8 @@ moves_loop:  // When in check, search starts here
+                 }
+ 
+                 // Reduce other moves if we have found at least one score improvement
+-                if (depth > 3 && depth < 12 && !is_decisive(value))
+-                    depth -= 3;
++                if (depth > 3 /*ar*/ && depth < 12 && !is_decisive(value))
++                    depth = std::max(depth - 3, 1);
+ 
+                 assert(depth > 0);
+                 alpha = value;  // Update alpha! Always alpha < beta
+@@ -1549,6 +1820,12 @@ moves_loop:  // When in check, search starts here
+             else
+                 quietsSearched.push_back(move);
+         }
++
++        // Stock Orca: the first move takes most of a pass. Once some move holds, a settled
++        // search may stop between root moves as well.
++        if (rootNode && bestMove && softLimit < 1024 && is_mainthread()
++            && main_manager()->used(*this) >= softLimit)
++            threads.stop = true;
+     }
+ 
+     // Step 23. Check for mate and stalemate, otherwise update bestmove/countermove stats
+@@ -1573,6 +1850,9 @@ moves_loop:  // When in check, search starts here
+                          ttData.move, PvNode);
+         if (!PvNode)
+             ttMoveHistory << (bestMove == ttData.move ? 918 : -747);
++
++        if (!pos.capture_stage(bestMove) && ss->killers[0] != bestMove)
++            ss->killers[1] = ss->killers[0], ss->killers[0] = bestMove;
+     }
+ 
+     // Bonus for prior quiet countermove that caused the fail low
+@@ -1594,7 +1874,7 @@ moves_loop:  // When in check, search starts here
+         update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq,
+                                       scaledBonus * 263 / 16384);
+ 
+-        mainHistory[~us][((ss - 1)->currentMove).raw()] << scaledBonus * 215 / 32768;
++        mainHistory[~us][((ss - 1)->currentMove).hist()] << scaledBonus * 215 / 32768;
+ 
+         if (type_of(pos.piece_on(prevSq)) != PAWN && ((ss - 1)->currentMove).type_of() != PROMOTION)
+             sharedHistory.pawn_entry(pos)[pos.piece_on(prevSq)][prevSq] << scaledBonus * 324 / 8192;
+@@ -1768,6 +2048,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
+     // quiescence search: captures, or evasions only when in check.
+     MovePicker mp(pos, ttData.move, DEPTH_QS, &mainHistory, &lowPlyHistory, &captureHistory,
+                   contHist, &sharedHistory, ss->ply);
++    mp.set_hints(ss->killers, prevSq);
+ 
+     // Step 5. Loop through all pseudo-legal moves until no moves remain
+     // or a beta cutoff occurs.
+@@ -2025,7 +2306,7 @@ void update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus) {
+     for (const auto [i, weight] : conthist_bonuses)
+     {
+         // Only update the first 2 continuation histories if we are in check
+-        if (ss->inCheck && i > 2)
++        if ((ORCA_TINY || ss->inCheck) && i > 2)
+             break;
+ 
+         if (((ss - i)->currentMove).is_ok())
+@@ -2046,10 +2327,10 @@ void update_quiet_histories(
+   const Position& pos, Stack* ss, Search::Worker& workerThread, Move move, int bonus) {
+ 
+     Color us = pos.side_to_move();
+-    workerThread.mainHistory[us][move.raw()] << bonus;  // Untuned to prevent duplicate effort
++    workerThread.mainHistory[us][move.hist()] << bonus;  // Untuned to prevent duplicate effort
+ 
+     if (ss->ply < LOW_PLY_HISTORY_SIZE)
+-        workerThread.lowPlyHistory[ss->ply][move.raw()] << bonus * 712 / 1024;
++        workerThread.lowPlyHistory[ss->ply][move.hist()] << bonus * 712 / 1024;
+ 
+     update_continuation_histories(ss, pos.moved_piece(move), move.to_sq(), bonus * 750 / 1024);
+ 
+@@ -2098,10 +2379,60 @@ Move Skill::pick_best(const RootMoves& rootMoves, usize multiPV) {
+     return best;
+ }
+ 
++// Stock Orca: how much of a budget per move is gone, in 1/1024
++int SearchManager::used(const Search::Worker& worker) const {
++    const auto& l = worker.limits;
++    if (l.nodes)
++        return int(worker.threads.nodes_searched() * 1024 / l.nodes);
++    return int((wall_us() - l.wallStart) * 1024 / (l.cpuTime ? l.cpuTime : l.movetime * 1000));
++}
++
+ // Function to detect when we are out of available time and stop the search,
+ // and to print debug info.
+ void SearchManager::check_time(Search::Worker& worker) {
+ 
++    // Stock Orca: a budget in CPU time. The thread's CPU clock is a slow system call,
++    // so it is only asked once the wall clock says that the budget could be gone.
++    if (const i64 budget = worker.limits.cpuTime)
++    {
++        const i64 wall    = wall_us() - worker.limits.wallStart;
++        worker.checkAt    = worker.nodes + 24;
++        worker.budgetUsed = int(std::min(i64(1024), wall * 1024 / budget));
++        if (wall >= budget + cpuSlack)
++        {
++            const i64 cpu = thread_cpu_us() - worker.limits.cpuStart;
++            cpuSlack      = wall - cpu;
++            if (cpu >= budget)
++                worker.threads.stop = true;
++        }
++        return;
++    }
++
++    // Stock Orca: a few milliseconds per move need a finer clock than milliseconds
++    if (worker.limits.movetime && worker.limits.movetime <= 100 && !worker.limits.nodes)
++    {
++        const i64 wall = wall_us() - worker.limits.wallStart, budget = worker.limits.movetime * 1000 - 50;
++        worker.checkAt    = worker.nodes + 24;
++        worker.budgetUsed = int(std::min(i64(1024), wall * 1024 / budget));
++        if (!ponder && wall >= budget)
++            worker.threads.stop = true;
++        return;
++    }
++
++    // Stock Orca: small budgets of nodes are met exactly, without looking at a clock
++    if (worker.limits.nodes && worker.limits.nodes <= 30000 && !worker.limits.movetime
++        && !worker.limits.use_time_management())
++    {
++        const u64 n    = worker.threads.nodes_searched();
++        const u64 left = worker.limits.nodes - std::min(worker.limits.nodes, n);
++        // Our own node count, so with helpers around the rest has to be shared
++        worker.checkAt    = worker.nodes + std::min(u64(24), left / worker.threads.size());
++        worker.budgetUsed = int(std::min(u64(1024), n * 1024 / worker.limits.nodes));
++        if (!ponder && n >= worker.limits.nodes)
++            worker.threads.stop = true;
++        return;
++    }
++
+     if (--callsCnt > 0)
+         return;
+ 
+@@ -2119,6 +2450,12 @@ void SearchManager::check_time(Search::Worker& worker) {
+         dbg_print();
+     }
+ 
++    // Stock Orca: how much of the budget is gone, in 1/1024
++    if (worker.limits.nodes)
++        worker.budgetUsed = int(std::min(u64(1024), worker.nodes * 1024 / worker.limits.nodes));
++    else if (const TimePoint b = worker.limits.movetime ? worker.limits.movetime : tm.optimum(); b > 0)
++        worker.budgetUsed = int(std::min(TimePoint(1024), elapsed * 1024 / b));
++
+     // We should not stop pondering until told so by the GUI
+     if (ponder)
+         return;
+@@ -2337,7 +2674,7 @@ void SearchManager::output_pv(Search::Worker&           worker,
+         info.nps       = nodes * 1000 / time;
+         info.tbHits    = tbHits;
+         info.pv        = pv;
+-        info.hashfull  = tt.hashfull();
++        info.hashfull  = time < QUIET_MS ? 0 : tt.hashfull();  // reads 32 KB
+ 
+         updates.onUpdateFull(info);
+     }
+diff --git a/src/search.h b/src/search.h
+index 472e6eb..850b066 100644
+--- a/src/search.h
++++ b/src/search.h
+@@ -35,6 +35,7 @@
+ #include "misc.h"
+ #include "nnue/nnue_accumulator.h"
+ #include "numa.h"
++#include "policy.h"
+ #include "position.h"
+ #include "score.h"
+ #include "syzygy/tbprobe.h"
+@@ -61,9 +62,7 @@ class Network;
+ namespace Search {
+ 
+ // syzygy_extend_pv() may lead to PVs longer than MAX_PLY
+-struct RootPVMoves: public std::vector<Move> {
+-    RootPVMoves() { reserve(MAX_PLY); }
+-};
++struct RootPVMoves: public std::vector<Move> {};
+ 
+ struct PVMoves {
+     Move  moves[MAX_PLY + 1];
+@@ -129,6 +128,7 @@ struct Stack {
+     bool                        followPV;
+     int                         cutoffCnt;
+     int                         reduction;
++    Move                        killers[2];
+ };
+ 
+ 
+@@ -185,6 +185,10 @@ struct LimitsType {
+     TimePoint                time[COLOR_NB], inc[COLOR_NB], npmsec, movetime, startTime;
+     int                      movestogo, depth, mate, perft, infinite;
+     u64                      nodes;
++    // Stock Orca, "go cputime <us>": a budget in CPU microseconds of the calling
++    // thread, so that engines with different costs per node can be compared fairly
++    // on a busy machine. cpuStart is taken when the command arrives.
++    i64 cpuTime = 0, cpuStart = 0, wallStart = 0;
+     bool                     ponderMode;
+ };
+ 
+@@ -295,6 +299,7 @@ class SearchManager: public ISearchManager {
+         updates(updateContext) {}
+ 
+     void check_time(Search::Worker& worker) override;
++    int  used(const Search::Worker& worker) const;
+ 
+     void output_pv(Search::Worker&           worker,
+                    const ThreadPool&         threads,
+@@ -304,6 +309,7 @@ class SearchManager: public ISearchManager {
+     Stockfish::TimeManagement tm;
+     double                    originalTimeAdjust;
+     int                       callsCnt;
++    i64                       cpuSlack = 0;
+     std::atomic_bool          ponder;
+ 
+     std::array<Value, 4> iterValue;
+@@ -347,6 +353,10 @@ class Worker {
+     // Public because they need to be updatable by the stats
+     ButterflyHistory mainHistory;
+     LowPlyHistory    lowPlyHistory;
++    int              budgetUsed  = 0;
++    int              softLimit   = 0;  // where the current pass may stop between root moves
++    u64              checkAt     = 0;  // node count at which to look at the clock again
++    int              lastRootPly = -9;
+ 
+     CapturePieceToHistory           captureHistory;
+     CorrectionHistory<Continuation> continuationCorrectionHistory;
+@@ -421,6 +431,7 @@ class Worker {
+     // Used by NNUE
+     Eval::NNUE::AccumulatorStack  accumulatorStack;
+     Eval::NNUE::AccumulatorCaches refreshTable;
++    Policy::Cache                 policyCache;
+ 
+     friend class Stockfish::ThreadPool;
+     friend class SearchManager;
+diff --git a/src/thread.cpp b/src/thread.cpp
+index d767268..b2369c8 100644
+--- a/src/thread.cpp
++++ b/src/thread.cpp
+@@ -274,6 +274,7 @@ void ThreadPool::clear() {
+     main_manager()->previousTimeReduction    = 0.85;
+ 
+     main_manager()->callsCnt           = 0;
++    main_manager()->cpuSlack           = 0;
+     main_manager()->bestPreviousScore  = VALUE_INFINITE;
+     main_manager()->originalTimeAdjust = -1;
+     main_manager()->tm.clear();
+@@ -306,7 +307,17 @@ void ThreadPool::start_thinking(const OptionsMap&  options,
+ 
+     increaseDepth = true;
+ 
++    // "stop" cannot be read during an inline search, so only do it when the
++    // search is bounded by a few milliseconds of clock or by few nodes.
++    const auto us        = pos.side_to_move();
++    const bool runInline = threads.size() == 1 && !limits.infinite && !limits.ponderMode
++                        && !limits.mate && !limits.depth
++                        && (limits.cpuTime || (limits.nodes && limits.nodes <= 30000)
++                            || (limits.movetime && limits.movetime <= 30)
++                            || (limits.time[us] && limits.time[us] <= 1000));
++
+     Search::RootMoves rootMoves;
++    rootMoves.reserve(64);
+ 
+     for (const auto& uciMove : limits.searchmoves)
+     {
+@@ -336,22 +347,32 @@ void ThreadPool::start_thinking(const OptionsMap&  options,
+     // shared since they are read-only.
+     for (auto&& th : threads)
+     {
+-        th->run_custom_job([&]() {
++        auto setup = [&]() {
+             th->worker->limits = limits;
++            if (!runInline)  // this runs on the thread that will search
++                th->worker->limits.cpuStart = thread_cpu_us();
+             th->worker->nodes = th->worker->tbHits = th->worker->bestMoveChanges = 0;
+             th->worker->nmpMinPly                                                = 0;
+             th->worker->rootDepth                                                = 0;
+-            th->worker->rootMoves                                                = rootMoves;
++            th->worker->rootMoves = runInline ? std::move(rootMoves) : rootMoves;
+             th->worker->rootPos.set(pos.fen(), pos.is_chess960(), &th->worker->rootState);
+             th->worker->rootState = setupStates->back();
+             th->worker->tbConfig  = tbConfig;
+-        });
++        };
++        if (runInline)
++            setup();
++        else
++            th->run_custom_job(setup);
+     }
+ 
+     for (auto&& th : threads)
+         th->wait_for_search_finished();
+ 
+-    main_thread()->start_searching();
++    // Stock Orca: no thread hand-off when the search is about to end anyway
++    if (runInline)
++        main_thread()->worker->start_searching();
++    else
++        main_thread()->start_searching();
+ }
+ 
+ Thread* ThreadPool::get_best_thread() const {
+diff --git a/src/thread.h b/src/thread.h
+index 111659c..7ad5e24 100644
+--- a/src/thread.h
++++ b/src/thread.h
+@@ -144,6 +144,10 @@ class ThreadPool {
+     Thread*                main_thread() const { return threads.front().get(); }
+     u64                    nodes_searched() const;
+     u64                    tb_hits() const;
++    StateListPtr take_setup_states() {
++        main_thread()->wait_for_search_finished();
++        return std::move(setupStates);
++    }
+     Thread*                get_best_thread() const;
+     void                   start_searching();
+     void                   wait_for_search_finished() const;
+diff --git a/src/types.h b/src/types.h
+index f51bdb8..f852a0b 100644
+--- a/src/types.h
++++ b/src/types.h
+@@ -454,6 +454,17 @@ class Move {
+         return Move(T + ((pt - KNIGHT) << 12) + (from << 6) + to);
+     }
+ 
++    // Stock Orca: dense, collision-free index for the butterfly tables. A raw move
++    // spans 64K entries of which ~4K are reachable; clearing and ageing the rest
++    // costs more than it is worth when a whole search lasts a few milliseconds.
++    static constexpr int HIST_INDEX_NB = 4480;
++    constexpr int        hist() const {
++        if (data < 4096) [[likely]]
++            return data;
++        const int files = ((data >> 3) & 56) | (data & 7), type = data >> 14;
++        return type == 1 ? 4096 + ((data >> 12) & 3) * 64 + files : 4352 + (type == 3) * 64 + files;
++    }
++
+     constexpr Square from_sq() const {
+         assert(is_ok());
+         return Square((data >> 6) & 0x3F);
+diff --git a/src/uci.cpp b/src/uci.cpp
+index 5dd2d03..87c959e 100644
+--- a/src/uci.cpp
++++ b/src/uci.cpp
+@@ -93,7 +93,9 @@ void UCIEngine::init_search_update_listeners() {
+ 
+ void UCIEngine::loop() {
+     set_console_utf8();
++    std::ios::sync_with_stdio(false);  // Stock Orca: read lines, not characters
+     std::string token, cmd;
++    bool        announce = true;
+ 
+     for (int i = 1; i < cli.argc; ++i)
+         cmd += std::string(cli.argv[i]) + " ";
+@@ -110,6 +112,9 @@ void UCIEngine::loop() {
+         token.clear();  // Avoid a stale if getline() returns nothing or a blank line
+         is >> token;
+ 
++        if (token != "position" && token != "go" && token != "isready" && token != "stop")
++            lastPosition.clear();
++
+         if (token == "quit" || token == "stop")
+             engine.stop();
+ 
+@@ -129,13 +134,19 @@ void UCIEngine::loop() {
+         }
+ 
+         else if (token == "setoption")
+-            setoption(is);
++            setoption(is), announce = true;
+         else if (token == "go")
+         {
+             // send info strings after the go command is sent for old GUIs and python-chess
+-            print_info_string(engine.numa_config_information_as_string());
+-            print_info_string(engine.thread_allocation_information_as_string());
++            // Once is enough, unless an option changed since
++            if (std::exchange(announce, false))
++            {
++                print_info_string(engine.numa_config_information_as_string());
++                print_info_string(engine.thread_allocation_information_as_string());
++                engine.announce_network = true;
++            }
+             go(is);
++            engine.announce_network = false;
+         }
+         else if (token == "position")
+             position(is);
+@@ -193,6 +204,7 @@ Search::LimitsType UCIEngine::parse_limits(std::istream& is) {
+     std::string        token;
+ 
+     limits.startTime = now();  // The search starts as early as possible
++    limits.wallStart = wall_us();
+ 
+     while (is >> token)
+     {
+@@ -219,6 +231,8 @@ Search::LimitsType UCIEngine::parse_limits(std::istream& is) {
+             is >> limits.nodes;
+         else if (token == "movetime")
+             is >> limits.movetime;
++        else if (token == "cputime")
++            is >> limits.cpuTime, limits.cpuStart = thread_cpu_us();
+         else if (token == "mate")
+             is >> limits.mate;
+         else if (token == "perft")
+@@ -496,10 +510,25 @@ u64 UCIEngine::perft(const Search::LimitsType& limits) {
+ }
+ 
+ void UCIEngine::position(std::istringstream& is) {
+-    const std::string fullCommand = is.str();
+-
+-    std::string token, fen;
++    const std::string cmd = is.str();
++    std::string       token, fen;
+ 
++    // Stock Orca: a GUI resends the whole game before every move. When it only got
++    // longer, play the new moves instead of reading and replaying it from the start.
++    if (!lastPosition.empty() && cmd.compare(0, lastPosition.size(), lastPosition) == 0
++        && (cmd.size() == lastPosition.size() || cmd[lastPosition.size()] == ' '))
++    {
++        std::istringstream more(cmd.substr(lastPosition.size()));
++        bool               ok = true;
++        while (ok && more >> token)
++            ok = token == "moves" || engine.play(token);
++        if (ok)
++        {
++            lastPosition = cmd;
++            return;
++        }
++    }
++    lastPosition.clear();
+     is >> token;
+ 
+     if (token == "startpos")
+@@ -525,6 +554,7 @@ void UCIEngine::position(std::istringstream& is) {
+     {
+         terminate_on_critical_error(err->what());
+     }
++    lastPosition = cmd;
+ }
+ 
+ namespace {
+@@ -640,8 +670,10 @@ std::string UCIEngine::to_lower(std::string str) {
+ Move UCIEngine::to_move(const Position& pos, std::string str) {
+     str = to_lower(str);
+ 
++    // Only format the moves that start on the right square
++    const int from = str.size() < 4 ? -1 : (str[0] - 'a') + 8 * (str[1] - '1');
+     for (const auto& m : MoveList<LEGAL>(pos))
+-        if (str == move(m, pos.is_chess960()))
++        if (int(m.from_sq()) == from && str == move(m, pos.is_chess960()))
+             return m;
+ 
+     return Move::none();
+@@ -652,28 +684,31 @@ void UCIEngine::on_update_no_moves(const Engine::InfoShort& info) {
+ }
+ 
+ void UCIEngine::on_update_full(const Engine::InfoFull& info, bool showWDL) {
+-    std::stringstream ss;
+-
+-    ss << "info";
+-    ss << " depth " << info.depth                 //
+-       << " seldepth " << info.selDepth           //
+-       << " multipv " << info.multiPV             //
+-       << " score " << format_score(info.score);  //
++    std::string s;
++    s.reserve(512);
++    s.append("info depth ").append(std::to_string(info.depth));
++    s.append(" seldepth ").append(std::to_string(info.selDepth));
++    s.append(" multipv ").append(std::to_string(info.multiPV));
++    s.append(" score ").append(format_score(info.score));
+ 
+     if (!info.bound.empty())
+-        ss << " " << info.bound;
++        s.append(" ").append(info.bound);
+ 
+     if (showWDL)
+-        ss << " wdl " << info.wdl;
+-
+-    ss << " nodes " << info.nodes        //
+-       << " nps " << info.nps            //
+-       << " hashfull " << info.hashfull  //
+-       << " tbhits " << info.tbHits      //
+-       << " time " << info.timeMs        //
+-       << " pv " << info.pv;             //
+-
+-    sync_cout << ss.str() << sync_endl;
++        s.append(" wdl ").append(info.wdl);
++
++    s.append(" nodes ").append(std::to_string(info.nodes));
++    s.append(" nps ").append(std::to_string(info.nps));
++    s.append(" hashfull ").append(std::to_string(info.hashfull));
++    s.append(" tbhits ").append(std::to_string(info.tbHits));
++    s.append(" time ").append(std::to_string(info.timeMs));
++    s.append(" pv ").append(info.pv).append("\n");
++
++    // Stock Orca: after a few milliseconds the best move follows at once, and flushes
++    if (info.timeMs < 20)
++        sync_cout << s << IO_UNLOCK;
++    else
++        sync_cout << s << std::flush << IO_UNLOCK;
+ }
+ 
+ void UCIEngine::on_iter(const Engine::InfoIter& info) {
+diff --git a/src/uci.h b/src/uci.h
+index 4d3c4cb..31e1e1f 100644
+--- a/src/uci.h
++++ b/src/uci.h
+@@ -56,6 +56,7 @@ class UCIEngine {
+     auto& engine_options() { return engine.get_options(); }
+ 
+    private:
++    std::string lastPosition;
+     Engine      engine;
+     CommandLine cli;
+     std::string currentCmd;
+diff --git a/src/ucioption.cpp b/src/ucioption.cpp
+index cbbe007..ff5368e 100644
+--- a/src/ucioption.cpp
++++ b/src/ucioption.cpp
+@@ -35,7 +35,11 @@ bool CaseInsensitiveLess::operator()(const std::string& s1, const std::string& s
+ 
+     return std::lexicographical_compare(
+       s1.begin(), s1.end(), s2.begin(), s2.end(),
+-      [](unsigned char c1, unsigned char c2) { return std::tolower(c1) < std::tolower(c2); });
++      [](unsigned char c1, unsigned char c2) {
++          // option names are ASCII; the library call is slow and made ~1000 times per search
++          constexpr auto lower = [](unsigned char c) { return c >= 'A' && c <= 'Z' ? c + 32 : c + 0; };
++          return lower(c1) < lower(c2);
++      });
+ }
+ 
+ void OptionsMap::add_info_listener(InfoListener&& message_func) { info = std::move(message_func); }

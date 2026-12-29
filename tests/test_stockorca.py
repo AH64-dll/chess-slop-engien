@@ -1,0 +1,127 @@
+"""Stock Orca: the match statistics, the parameter hooks and the engine itself.
+Engine tests need stockorca/build.sh to have run; the rest needs nothing."""
+import json, os, re, subprocess, sys, time
+from pathlib import Path
+
+import chess
+import pytest
+
+HERE = Path(__file__).resolve().parents[1] / "stockorca"
+W = HERE.parent / ".work"
+sys.path.insert(0, str(HERE))
+import arena  # noqa: E402
+
+BASE, ORCA, TUNE = W / "orca-base", W / "orca", W / "orca-tune"
+source = pytest.mark.skipif(not (W / "sf/src/search.cpp").exists(), reason="run stockorca/build.sh first")
+native = pytest.mark.skipif(not all(p.exists() for p in (BASE, ORCA, TUNE)), reason="run stockorca/build.sh first")
+TABLES = {"ORCA_PRIOR": str(W / "prior.bin"), "ORCA_POLICY": str(W / "policy.bin")}
+FENS = [chess.STARTING_FEN, "r1bqk2r/1p1nbppp/4p3/pBppP2n/3P4/4BN2/PPPN1PPP/R2QK2R b KQkq - 2 10",
+        "8/5k2/3p4/1p1Pp2p/pP2Pp1P/P4P1K/8/8 b - - 99 50", "8/2k5/8/8/8/8/1R6/K7 w - - 0 1"]
+
+
+def bench(engine, env=()):
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("ORCA_")}
+    out = subprocess.run([str(engine), "bench"], capture_output=True, text=True, env={**clean, **dict(env)})
+    return int(re.search(r"Nodes searched\s*:\s*(\d+)", out.stderr)[1])
+
+
+def test_pairs_are_the_unit():
+    s = arena.stats([(1, .5), (.5, 0), (1, 1), (0, .5)])
+    assert s["games"] == 8 and s["score"] == .5625 and s["penta"] == [0, 2, 0, 1, 1]
+    even = arena.stats([(.5, .5)] * 10)
+    assert even["elo"] == 0 and even["z"] == 0
+
+
+def test_tuning_spec_continues_from_the_tuned_constants():
+    tuned = json.loads((HERE / "tuned.json").read_text())
+    for n, (start, step, lo, hi) in json.loads((HERE / "spsa_spec.json").read_text()).items():
+        assert start == tuned[n] and lo <= start <= hi and step > 0, n
+
+
+@source
+def test_patch_and_constants(tmp_path):
+    subprocess.run(["sh", str(HERE / "build.sh"), "tree", str(tmp_path / "t")], check=True, capture_output=True)
+    run = lambda *a: subprocess.run([sys.executable, str(HERE / "parametrize.py"), *map(str, a)], check=True, capture_output=True)
+    src = tmp_path / "t/src"
+    run(src, HERE / "tuned.json")
+    params = json.loads((src / "orca_defaults.json").read_text()); tuned = json.loads((HERE / "tuned.json").read_text())
+    assert set(tuned) <= set(params), set(tuned) - set(params)
+    text = (src / "orca_params.h").read_text()
+    search = (src / "search.cpp").read_text()
+    for n, v in tuned.items():
+        assert f"constexpr int {n} = {v};" in text or f" {n} = {v}" in search, n
+    assert set(json.loads((HERE / "spsa_spec.json").read_text())) <= set(params)
+
+
+@native
+def test_stock_stays_stock():
+    assert bench(BASE) == 2497913  # Stockfish 19's own signature
+
+
+@native
+def test_tunable_engine_starts_from_the_same_constants():
+    """orca-tune with the values of tuned.json must search exactly like orca."""
+    tuned = json.loads((HERE / "tuned.json").read_text())
+    a, b = arena.Engine(str(ORCA), TABLES), arena.Engine(str(TUNE), TABLES, tuned)
+    for fen in FENS:
+        for e in (a, b): e.new()
+        assert a.go("position fen " + fen, "go nodes 5000") == b.go("position fen " + fen, "go nodes 5000")
+    a.quit(); b.quit()
+
+
+@native
+@pytest.mark.parametrize("limit", ["nodes 1", "nodes 300", "nodes 2500", "cputime 500", "movetime 2", "depth 3", "wtime 500 btime 500"])
+@pytest.mark.parametrize("save", [0, 50, 100])
+def test_plays_legal_moves_at_any_budget(limit, save):
+    e = arena.Engine(str(ORCA), TABLES, {"SaveEnergy": save}); played = []
+    b = chess.Board()
+    e.new()
+    while len(played) < 30 and not b.is_game_over():  # also exercises the incremental "position"
+        m = e.go("position startpos" + (" moves " + " ".join(played) if played else ""), "go " + limit)[0]
+        assert b.is_legal(chess.Move.from_uci(m)); b.push_uci(m); played.append(m)
+    for fen in FENS:
+        assert chess.Board(fen).is_legal(chess.Move.from_uci(e.go("position fen " + fen, "go " + limit)[0]))
+    e.quit()
+
+
+@native
+def test_node_budget_is_a_cap_and_saving_stays_below_it():
+    def spent(save):
+        p = subprocess.run([str(ORCA)], text=True, capture_output=True, env={**os.environ, **TABLES}, input="\n".join(
+            ["uci", f"setoption name SaveEnergy value {save}", "ucinewgame"] + [l for f in FENS[:3] for l in ("position fen " + f, "go nodes 2500")] + ["quit"]) + "\n")
+        n, last = [], 0
+        for l in p.stdout.splitlines():
+            if m := re.search(r" nodes (\d+)", l): last = int(m[1])
+            if l.startswith("bestmove"): n.append(last)
+        return n
+    full, some, less = spent(0), spent(50), spent(100)
+    assert len(full) == len(some) == len(less) == 3 and max(full + some + less) <= 2550  # a few nodes on the way out
+    assert sum(less) < sum(some) <= sum(full)
+
+
+@native
+@pytest.mark.parametrize("threads", [1, 4])
+def test_budgets_hold_with_helper_threads(threads):
+    p = subprocess.Popen([str(ORCA)], text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={**os.environ, **TABLES})
+    def go(limit):
+        p.stdin.write(f"position fen {FENS[1]}\ngo {limit}\n"); p.stdin.flush(); t, nodes = time.time(), 0
+        for l in p.stdout:
+            if m := re.search(r" nodes (\d+)", l): nodes = int(m[1])
+            if l.startswith("bestmove"): return nodes, time.time() - t
+    p.stdin.write(f"setoption name Threads value {threads}\nucinewgame\n"); go("nodes 1000")
+    # The best of a few: any helper that the system happens to pause adds nodes, as in Stockfish
+    assert min(go("nodes 2500")[0] for _ in range(7)) <= 2500 + 50 * threads
+    assert go("cputime 20000")[1] < 1 and go("movetime 20")[1] < 1
+    p.stdin.write("quit\n"); p.stdin.flush(); p.wait(10)
+
+
+@native
+def test_same_moves_whether_or_not_the_game_is_resent():
+    """Extending the last position must give the same state as setting it up from the start."""
+    moves = "e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 g8f6 e1g1 f8e7".split()
+    for k in range(2, len(moves) + 1, 2):
+        e = arena.Engine(str(ORCA), TABLES)
+        for i in range(0, k, 2): e.send("position startpos" + (" moves " + " ".join(moves[:i]) if i else ""))
+        e.new(); e.send("position startpos moves " + " ".join(moves[:k - 1])); a = e.go("position startpos moves " + " ".join(moves[:k]), "go nodes 2500")
+        e.new(); b = e.go("position startpos moves " + " ".join(moves[:k]), "go nodes 2500"); e.quit()
+        assert a == b
