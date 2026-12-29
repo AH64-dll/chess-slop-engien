@@ -18,7 +18,7 @@ def worker(k, a, env, fixed, tq, rq):
     while True:
         t = tq.get()
         if t is None: break
-        i, p, m, lim = t; A.set(p); B.set(m); f = next(gen); A.spent = B.spent = 0
+        i, p, m, (lim, opts) = t; A.set({**p, **opts}); B.set({**m, **opts}); f = next(gen); A.spent = B.spent = 0
         r = 2 * (play(A, B, f, lim, a.win_cp, 4) - play(B, A, f, lim, a.win_cp, 4))  # wins - losses, in [-2, 2]
         rq.put((i, r - a.cost * math.log2(A.spent / B.spent)))
     A.quit(); B.quit()
@@ -27,7 +27,7 @@ def worker(k, a, env, fixed, tq, rq):
 def main():
     q = argparse.ArgumentParser(); q.add_argument('engine'); q.add_argument('--params'); q.add_argument('--state')
     q.add_argument('--pairs', type=int); q.add_argument('--r', type=float, default=.0025)
-    q.add_argument('--limits', default='2500', help='comma separated; a bare number means nodes, or e.g. "cputime 2000,cputime 3000"')
+    q.add_argument('--limits', default='2500', help='comma separated, one is drawn for every pair; a bare number means nodes, or e.g. "cputime 2000,nodes 3000 SaveEnergy=85" with options for both sides')
     q.add_argument('--prior', default='', help='short for --env ORCA_PRIOR=FILE')
     q.add_argument('--env', nargs='*', default=[]); q.add_argument('--fixed', nargs='*', default=[])
     q.add_argument('--win-cp', type=int, default=500); q.add_argument('--cscale', type=float, default=1.)
@@ -39,7 +39,10 @@ def main():
     if os.path.exists(a.state):
         s = json.load(open(a.state)); x, avg, na, it = (s[k] for k in ('x', 'avg', 'na', 'it')); rng.seed(a.seed + it)
         S.update(s.get('S', {})); R2 = s.get('R2', 0.)  # absent from older checkpoints
-    lims = ['go ' + (v if ' ' in v else 'nodes ' + v) for v in map(str.strip, a.limits.split(','))]
+    lims = []
+    for v in a.limits.split(','):
+        w = [x for x in v.split() if '=' not in x]
+        lims.append(('go ' + ' '.join(w if len(w) > 1 else ['nodes'] + w), dict(x.split('=', 1) for x in v.split() if '=' in x)))
     env = dict(e.split('=', 1) for e in a.env + ([f'ORCA_PRIOR={a.prior}'] if a.prior else [])); fixed = dict(e.split('=', 1) for e in a.fixed)
     tq, rq = mp.Queue(), mp.Queue(); W = os.cpu_count()
     ps = [mp.Process(target=worker, args=(k, a, env, fixed, tq, rq)) for k in range(W)]; [p.start() for p in ps]
