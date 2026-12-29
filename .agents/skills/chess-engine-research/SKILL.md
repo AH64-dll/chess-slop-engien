@@ -36,6 +36,10 @@ engineering traps.
   for both (a) pure-CPU wrappers/schedulers/caches around Stockfish 19's frozen
   NNUE and (b) bolt-on consumer-GPU Transformer hybrids (BT3-768x15x24h on RTX
   4050) at equal energy/clock against Stockfish 19.
+- **Exception, very small budgets:** Stock Orca (`stockorca/`) meets both score targets at
+  2,500 nodes and at 4 ms per move on one thread, **in CPU time only** (no Joules measured yet).
+  The ceilings below were measured at 100,000 to 1,000,000 nodes per move and do not bind there. Read
+  `stockorca/EXPERIMENTS.md` before trying anything at small budgets: about 20 ideas failed.
 
 ## 2. Hard Quantitative Ceilings (Do Not Violate These Math Bounds)
 

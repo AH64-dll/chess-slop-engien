@@ -2,7 +2,7 @@
 # The confirmation matches behind the README. Seeds from 9001 on were used by no
 # development match. Conditions, seeds and numbers of games were fixed before the first of
 # them was played, and every result is kept. Needs build.sh, and the books in .work.
-#   confirm.sh [OUT.jsonl]      about two hours on 4 quiet cores
+#   confirm.sh [OUT.jsonl]      under three hours on 4 quiet cores
 set -eu
 cd "$(dirname "$0")"; W=$(cd ../.work && pwd); py=${PYTHON:-python3}; out=${1:-$W/confirm.jsonl}
 T="ORCA_PRIOR=$W/prior.bin ORCA_POLICY=$W/policy.bin"

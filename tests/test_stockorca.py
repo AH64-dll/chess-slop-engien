@@ -14,6 +14,7 @@ import arena  # noqa: E402
 BASE, ORCA, TUNE = W / "orca-base", W / "orca", W / "orca-tune"
 source = pytest.mark.skipif(not (W / "sf/src/search.cpp").exists(), reason="run stockorca/build.sh first")
 native = pytest.mark.skipif(not all(p.exists() for p in (BASE, ORCA, TUNE)), reason="run stockorca/build.sh first")
+SIGNATURE = 2497913  # what Stockfish 19 reports for its bench
 TABLES = {"ORCA_PRIOR": str(W / "prior.bin"), "ORCA_POLICY": str(W / "policy.bin")}
 FENS = [chess.STARTING_FEN, "r1bqk2r/1p1nbppp/4p3/pBppP2n/3P4/4BN2/PPPN1PPP/R2QK2R b KQkq - 2 10",
         "8/5k2/3p4/1p1Pp2p/pP2Pp1P/P4P1K/8/8 b - - 99 50", "8/2k5/8/8/8/8/1R6/K7 w - - 0 1"]
@@ -55,7 +56,19 @@ def test_patch_and_constants(tmp_path):
 
 @native
 def test_stock_stays_stock():
-    assert bench(BASE) == 2497913  # Stockfish 19's own signature
+    assert bench(BASE) == SIGNATURE
+
+
+@source
+@pytest.mark.skipif("ORCA_SLOW" not in os.environ, reason="compiles an engine; set ORCA_SLOW=1")
+def test_every_change_can_be_switched_off(tmp_path):
+    """Built with -DORCA_STOCK and Stockfish's constants, the patched source searches exactly like it."""
+    subprocess.run(["sh", str(HERE / "build.sh"), "tree", str(tmp_path / "t")], check=True, capture_output=True)
+    src = tmp_path / "t/src"
+    subprocess.run([sys.executable, str(HERE / "parametrize.py"), str(src)], check=True, capture_output=True)
+    subprocess.run(["make", "-C", str(src), "-j4", "build", "ARCH=native"], check=True, capture_output=True,
+                   env={**os.environ, "CXXFLAGS": "-DORCA_STOCK"})
+    assert bench(src / "stockfish") == SIGNATURE
 
 
 @native

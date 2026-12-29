@@ -12,15 +12,16 @@ many were run, so the best ones are flattered. The claims in the
 
 | Idea | Result | Note |
 |---|---:|---|
-| **Stop when the search is settled** (`SaveEnergy`) | about **+117** at equal average CPU time | a tuned rule decides after every pass whether another is worth it; a plain "no new pass after 45% of the budget" gave only about +20 |
-| **Tuning all constants at once** (SPSA), first run | +42.6 (+33.5 to +51.8) | 10,000 pairs, 150 constants |
-| **Second run**, with new features and CPU time in the objective | +42.4 (+33.7 to +51.1) | 25,000 pairs, 201 constants, `SaveEnergy` on |
+| **Stop when the search is settled** (`SaveEnergy`) | about **+117** at equal average CPU time | measured: +42.4 (+28.6 to +56.4) against a fixed budget that used 25% more CPU time, converted at 230 Elo per doubling of the budget. A tuned rule decides after every pass whether another is worth it; a plain "no new pass after 45% of the budget" gave only about +20 |
+| **Tuning all constants at once** (SPSA), first run | +42.6 (+33.5 to +51.8) | 150 constants, after 10,000 of its 14,000 game pairs |
+| **Second run**, with more features and CPU time in the objective | +41.1 (+32.6 to +49.6) | 201 constants, `SaveEnergy` on, after 25,000 game pairs, with 4% less CPU time |
+| The rest of the second run, to 60,000 pairs | +20.8 (+12.8 to +28.8) | but with 4% more CPU time, so worth about +8 |
 | Move-guessing head on the evaluation network | +17.0 (+7.5 to +26.6) | 1,024 features to 64 units to one score per quiet move |
 | Reduce moves by how far they trail the best quiet move | +13.2 (+4.0 to +22.5) | |
 | Start a few plies below the hash table's depth | +8.1 (-1.6 to +17.9) | instead of at depth 1 |
 | Leave out continuation history beyond two plies | +3.6 (-6.2 to +13.4) | and 5% less CPU time |
 | Less overhead: no thread hand-off, one line of output, cheap clock, resuming the last position | about 9% less CPU time | fixed cost per move 148 to about 30 microseconds |
-| Compiler: clang, profile from short games, BOLT | 3 to 4% less CPU time | the baseline is also built with clang and a profile |
+| Compiler: clang, profile from short games, BOLT | 3 to 4% less CPU time | the baseline is also built with clang and a profile; this recipe makes it only 1.1% faster |
 | Remembering the head's hidden layer between passes | 4.7% less CPU time | same moves |
 
 ## What failed
@@ -39,6 +40,7 @@ many were run, so the best ones are flattered. The claims in the
 | Averaging the evaluation with the parent's | -1.4, +2.9, -12.4 | |
 | Move-guessing head already at depth 1 | -6.6, -4.0, -1.4 | costs what it gains; the tuner later chose it together with other changes |
 | Trying fewer or more captures in quiescence | -6.8, -10.1 | |
+| Thirteen further inputs to the stopping rule, the move picker and the reductions (counter moves, ply, number of pieces, ...) | +1.9 (-5.1 to +8.9) for the engine **without** them | the tuner left them near zero, so they were removed |
 | Contempt, three forms, against SF19 | +90.3 to +98.7, control +93.7 | no measurable difference |
 | Testing rivals of the best move near the end of the budget, six settings | -24 to -36 | the unfinished pass it replaces is worth more |
 | Exact hash cutoffs on the main line | -5.8 (-14 to +2), +5.0 (-3 to +13) | within noise, left out |
@@ -51,6 +53,9 @@ many were run, so the best ones are flattered. The claims in the
   to 1,024 but were tuned separately. Shaking everything at once then cost 150 Elo, so the
   tuner learned what suits a broken engine. With the weights tied, the same method gained
   40 Elo per run. Measure what shaking all constants costs before starting a run.
+- **Test the engine that you ship.** A test that the compiled engine plays exactly like the one
+  that was tuned found five tuned values that never reached it, and a build step that was silently
+  skipped. The matches would have shown neither.
 - **Better offline prediction did not become Elo.** Four separate models predicted best
   moves or cutoffs better on held-out positions and lost games. Only matches count.
 - **Where the nodes go decides more than how the tree looks.** With a fixed budget the last,
