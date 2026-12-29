@@ -81,9 +81,10 @@ rows measure those and the cost of the copies together:
 | 4 ms | c0d0462 | 2,000 | +6 (−4 to +16) | 1.00× |
 | 50 ms | the prototype | 1,200 | +10 (−1 to +20) | 1.00× |
 | 100 ms | Stockfish 19 | 696 | +3 (−9 to +16) | 1.00× |
+| 400 ms | Stockfish 19 | 456 | +8 (−8 to +23) | 1.00× |
 
 So the prototype's +18 at 100 ms did not repeat. The compiled engine is about level with
-Stockfish 19 there; a lead is not shown, and a deficit of up to 9 Elo is not ruled out.
+Stockfish 19 at 100 and 400 ms; a lead is not shown, and a deficit of 8 or 9 Elo is not ruled out.
 
 ## Lessons
 
