@@ -52,12 +52,12 @@ def test_patch_and_constants(tmp_path):
     for n, v in tuned.items():
         assert f"constexpr int {n} = {v};" in text or f" {n} = {v}" in search, n
     assert set(json.loads((HERE / "spsa_spec.json").read_text())) <= set(params)
-    # The later gears hold Stockfish's constants, apart from what gears.json says
+    # The last gear holds Stockfish's constants, apart from what gears.json says
     gears = json.loads((HERE / "gears.json").read_text()); sets = text.split("template<> struct K<")[1:]
     assert len(sets) == 1 + len(gears) and "{%s, 0}" % ", ".join(str(g["from"]) for g in gears) in text
     for g, s in zip(gears, sets[1:]):
         changed = {n: int(v) for n, v in re.findall(r"constexpr int (\w+) = (-?\d+);  // was", s)}
-        assert changed == g["values"]
+        assert g["values"].items() <= changed.items() | {("kPly4", 0)} and (g["stock"] < 100 or changed == g["values"])
 
 
 @native
@@ -73,7 +73,7 @@ def test_every_change_can_be_switched_off(tmp_path):
     subprocess.run(["sh", str(HERE / "build.sh"), "tree", str(tmp_path / "t")], check=True, capture_output=True)
     src = tmp_path / "t/src"
     (tmp_path / "none").write_text("{}")
-    (tmp_path / "gears").write_text('[{"from": 1000, "values": {}}, {"from": 5000, "values": {}}]')
+    (tmp_path / "gears").write_text('[{"from": 1000, "stock": 0, "values": {}}, {"from": 5000, "stock": 50, "values": {}}]')
     subprocess.run([sys.executable, str(HERE / "parametrize.py"), str(src), str(tmp_path / "none"), str(tmp_path / "gears")], check=True, capture_output=True)
     subprocess.run(["make", "-C", str(src), "-j4", "build", "ARCH=native"], check=True, capture_output=True,
                    env={**os.environ, "CXXFLAGS": "-DORCA_STOCK"})

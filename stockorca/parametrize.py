@@ -1,7 +1,8 @@
 """Replace literals in search.cpp/movepick.cpp/evaluate.cpp by named parameters.
 usage: parametrize.py SRC_DIR [TUNED [GEARS]]
-Without TUNED every constant keeps Stockfish's value. GEARS is a list of further constant
-sets for larger trees: {"from": tree size in nodes, "values": {what differs from Stockfish's}}.
+Without TUNED every constant keeps Stockfish's value. GEARS is a list of further constant sets
+for larger trees: {"from": tree size in nodes, "stock": how far the tuned constants go back to
+Stockfish's, in percent, "values": {the ones that do not follow that}}.
 Built with -DORCA_TUNE the constants are UCI options instead. They set the gear that the
 option Gear names, and the others keep the values given here."""
 import sys, re, json
@@ -174,12 +175,12 @@ assert len({n for n,_ in P})==len(P)
 TUNE_GEARS = """
 // The options hold the constants of gear `Gear`; the other gears keep the compiled ones
 TUNE(SetRange(0, TOP), Gear);
-TUNE(SetRange(100, 2000000000), GearFrom1, GearFrom2);
+FROM
 unsigned long long next = ~0ull;
-static int gear = 0, set[N], *const at[] = {AT};
+static int gear = 0, set[N], *const from[] = {LIST}, *const at[] = {AT};
 static void use(int g) {
     for (int i = 0; i < N; ++i) *at[i] = g == Gear ? set[i] : fixed[g][i];
-    gear = g; next = g + 1 < GEARS_ ? (unsigned long long) (g ? GearFrom2 : GearFrom1) : ~0ull;
+    gear = g; next = g + 1 < GEARS_ ? (unsigned long long) *from[g] : ~0ull;
 }
 bool shift(unsigned long long n) {
     if (n < next) return false;
@@ -197,9 +198,9 @@ bool park() {  // after it: the options show their own values again
 """
 over=json.load(open(sys.argv[2])) if len(sys.argv)>2 else {}
 gears=json.load(open(sys.argv[3])) if len(sys.argv)>3 else []
-sets=[dict(P)|{n:v for n,v in over.items() if n in dict(P)}]+[dict(P)|g['values'] for g in gears]
+sets=[dict(P)|{n:v for n,v in over.items() if n in dict(P)}]+[{n:over.get(n,v)+round((v-over.get(n,v))*g['stock']/100) for n,v in P}|g['values'] for g in gears]
 assert all(set(g['values'])<=set(dict(P)) for g in gears),'unknown constants in the gears'
-nodes=[g['from'] for g in gears]; assert nodes==sorted(nodes); many=len(sets)
+nodes=[g['from'] for g in gears]; assert nodes==sorted(nodes); many=len(sets); assert many<=5
 # Read once per search or per iteration, outside the functions that exist once per gear
 START=re.compile('kSoft|mhDecay|kLow|kWarm'); ROOT=('aspDelta','aspDiv','aspGrow','optNum','optDen')
 with open(f'{d}/orca_params.h','w') as f:
@@ -225,8 +226,8 @@ with open(f'{d}/orca_params_def.inc','w') as f:
         f.write(f"int {n} = {v}; TUNE(SetRange({lo}, {hi}), {n});\n")
     f.write("namespace Gears {\n")
     f.write(f"constexpr int N = {len(P)}, GEARS_ = {many};\nstatic const int fixed[GEARS_][N] = {{" + ", ".join("{"+", ".join(str(c[n]) for n,_ in P)+"}" for c in sets) + "};\n")
-    f.write("static int Gear = 0, GearFrom1 = %d, GearFrom2 = %d;\n" % tuple((nodes+[2000000000]*2)[:2]))
-    f.write(TUNE_GEARS.replace("TOP", str(max(1, many - 1))).replace("AT", ", ".join('&'+n for n,_ in P)) + "}\n}\n#endif\n")
+    f.write("static int Gear = 0;\n"); G=nodes or [2000000000]
+    f.write(TUNE_GEARS.replace("TOP", str(max(1, many - 1))).replace("FROM", "\n".join(f"static int GearFrom{i+1} = {n}; TUNE(SetRange(100, 2000000000), GearFrom{i+1});" for i,n in enumerate(G))).replace("LIST", ", ".join(f"&GearFrom{i+1}" for i in range(len(G)))).replace("AT", ", ".join('&'+n for n,_ in P)) + "}\n}\n#endif\n")
 # The strengths of the learned tables, in percent, are UCI options in every build
 priors=('PriorMain','PriorCapt','PriorCont','PriorCorr','PriorPawn'); s=open(f'{d}/search.cpp').read()
 for n in priors: assert s.count(f'{n} = 100')==1,n; s=s.replace(f'{n} = 100',f'{n} = {over.get(n,100)}')

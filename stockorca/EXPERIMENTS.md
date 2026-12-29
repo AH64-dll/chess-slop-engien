@@ -50,11 +50,12 @@ many were run, so the best ones are flattered. The claims in the
 ## In progress: gears for longer searches
 
 The tuned constants lose their value as the tree grows: +148 Elo at 2,500 nodes, +20 at 25,000,
-none at 100,000. So the search now exists in two compiled copies. It starts with the constants of
-`tuned.json` and changes to those of `gears.json` at 25,000 nodes, in the middle of an iteration
-if need be. The second set is Stockfish's own, without the move-guessing head and with the
-continuation histories that small trees leave out. With Stockfish's constants in every gear the
-engine still gives Stockfish's signature.
+none at 100,000. So the search now exists in four compiled copies. It starts with the constants of
+`tuned.json` and goes a third of the way back to Stockfish's at 5,400 nodes, two thirds at 25,000
+and all the way at 116,000, in the middle of an iteration if need be. The later copies leave out
+the move-guessing head, and the last two use the continuation histories that small trees skip.
+The size of the tree does not depend on knowing the time limit. When all copies hold Stockfish's
+constants, the engine gives Stockfish's signature.
 
 Development matches of a prototype against Stockfish 19. It moved the constants over in 16 steps
 between 2,500 and 250,000 nodes. These are not confirmed on fresh openings, and **the compiled
@@ -66,6 +67,9 @@ version in this directory has not played yet**. The results in `README.md` belon
 | 100 ms | 696 each | −9 (−22 to +3) | +18 (+5 to +32) | +2 (−12 to +15) |
 
 At 4 ms the gradual change cost nothing (+4 ±10 against the same engine without it, 2,000 games).
+A sudden change at 25,000 nodes is much worse than the gradual one: −24 (−35 to −13) at 50 ms per
+move, 1,200 games. Ending the change at 1,000,000 nodes instead of 250,000 made no difference
+(+4 ±10). Constants in between are better there than either end, which is why there are four copies.
 
 ## Lessons
 
