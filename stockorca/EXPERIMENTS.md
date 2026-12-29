@@ -71,9 +71,8 @@ A sudden change at 25,000 nodes is much worse than the gradual one: −24 (−35
 move, 1,200 games. Ending the change at 1,000,000 nodes instead of 250,000 made no difference
 (+4 ±10). Constants in between are better there than either end, which is why there are four copies.
 
-Development matches of the compiled four-copy engine. Its first copy held newer constants than
-`tuned.json` (they are being tuned further and will be added once confirmed), so the first two
-rows measure those and the cost of the copies together:
+Development matches of the compiled four-copy engine. Its first copy already held better-tuned
+constants than c0d0462, so the first two rows measure those and the cost of the copies together:
 
 | Per move | Opponent | Games | Elo | CPU time |
 |---|---|---:|---:|---:|
@@ -85,6 +84,11 @@ rows measure those and the cost of the copies together:
 
 So the prototype's +18 at 100 ms did not repeat. The compiled engine is about level with
 Stockfish 19 at 100 and 400 ms; a lead is not shown, and a deficit of 8 or 9 Elo is not ruled out.
+
+After these matches the first copy was tuned for another 20,000 game pairs at 4 to 5.5 ms of CPU
+time per move. `tuned.json` holds the result. Against the constants before that, 3,000 games each:
++11 (+3 to +19) at 5 ms, +7 (−1 to +16) at 2,500 nodes, −4 (−13 to +4) at 2,500 nodes with
+`SaveEnergy` 85. [confirm.sh](confirm.sh) now holds the matches that will confirm this engine.
 
 ## Lessons
 
