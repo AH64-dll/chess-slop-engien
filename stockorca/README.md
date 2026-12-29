@@ -39,7 +39,10 @@ that no earlier test had used; every one of them is in [results.jsonl](results.j
 
   The repository's conclusion about Stockfish 19 at normal thinking times stands.
 - **Several threads.** Only one thread was tuned and tested.
-- **Other computers.** All matches ran on one machine, a virtual Intel Xeon with AVX-512.
+- **Other computers.** All matches ran on one machine, a virtual Intel Xeon with AVX-512. Games with a
+  budget of nodes are the same everywhere, but 4 ms is a larger budget on a faster processor: about
+  4,200 Stockfish nodes there, and about 5,500 on this project's reference laptop, which is 31% faster in
+  Stockfish's benchmark. By the table above, the lead at 4 ms would be nearer +80 on the laptop.
 
 **Checks.** What else could explain the result?
 
@@ -105,7 +108,7 @@ applies. Run through the launcher: without the tables that it loads, the engine 
 ```sh
 stockorca/confirm.sh out.jsonl                     # all matches above, under three hours on 4 cores
 python3 -m pytest -q tests/test_stockorca.py       # the engine's own tests
-cd stockorca && python3 energy.py ../.work/orca ../.work/orca-base --aopt SaveEnergy=85
+python3 stockorca/energy.py                        # joules per move, on a machine with a power sensor
 ```
 
 Each opening is played with both colours, and the pair is the statistical unit. Games are

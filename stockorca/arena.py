@@ -68,20 +68,22 @@ class Engine:
             self.p.kill()
 
 
-def play(white, black, fen, limit, win_cp=700, win_plies=6, draw_plies=12):
+def play(white, black, fen, limit, win_cp=700, win_plies=6, draw_plies=12, save=None):
     """Returns white's score. Both engines must agree for any adjudication, but an
     engine that overrates itself still gains from it: confirm with win_cp=99999.
     Adds the CPU time spent on moves (not on ucinewgame) to each engine's `spent`."""
     white.new(); black.new()
     c = white.cpu_ns(), black.cpu_ns()
-    s = moves(white, black, fen, limit, win_cp, win_plies, draw_plies)
+    played = []
+    s = moves(white, black, fen, limit, win_cp, win_plies, draw_plies, played)
+    if save: save.write(f"{fen};{s};{' '.join(played)}\n"); save.flush()
     white.spent += white.cpu_ns() - c[0]; black.spent += black.cpu_ns() - c[1]
     return s
 
 
-def moves(white, black, fen, limit, win_cp, win_plies, draw_plies):
+def moves(white, black, fen, limit, win_cp, win_plies, draw_plies, played):
     b = chess.Board(fen)
-    played, lims = [], (limit if isinstance(limit, tuple) else (limit, limit))
+    lims = limit if isinstance(limit, tuple) else (limit, limit)
     win = draw = 0
     first = b.turn
     while True:
@@ -132,9 +134,9 @@ def worker(k, a, seed, n, q):
     c0 = A.cpu_ns(), B.cpu_ns()
     gen = openings(seed)
     la, lb = a.limit, a.blimit or a.limit
+    adj = a.win_cp, a.win_plies, a.draw_plies, open(a.save, "a") if a.save else None
     for _ in range(n):
         fen = next(gen)
-        adj = a.win_cp, a.win_plies, a.draw_plies
         x = play(A, B, fen, (la, lb), *adj); y = 1 - play(B, A, fen, (lb, la), *adj)
         q.put((x, y))
     q.put(("cpu", A.cpu_ns() - c0[0], B.cpu_ns() - c0[1], A.spent, B.spent))
@@ -165,6 +167,7 @@ def main():
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--tag", default="")
+    p.add_argument("--save", help="append every game to this file as FEN;white's score;moves")
     p.add_argument("--win-cp", type=int, default=700, help="99999: play until mate")
     p.add_argument("--win-plies", type=int, default=6)
     p.add_argument("--draw-plies", type=int, default=12, help="99999: no agreed draws")

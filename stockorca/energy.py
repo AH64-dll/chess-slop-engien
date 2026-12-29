@@ -1,70 +1,91 @@
-"""Joules per move of two engines, read from this machine's power sensor.
+"""Does Stock Orca meet its energy targets on this machine? Measures joules per move.
 
-Both replay the same recorded games (pgo_games.txt), move by move, as fast as they can, in
-alternating blocks of about --secs seconds (A B B A ...). The power comes from power_bench.py
-in the repository's root: the whole AMD APU plus an NVIDIA GPU if there is one. Without a
-sensor only CPU time is reported, which is NOT energy. Keep the machine quiet meanwhile.
+Both engines replay the same 64 match games (energy_games.txt), both sides, move by move and
+as fast as they can, in alternating blocks: A B B A ... Power is read by power_bench.py in the
+repository's root, for the whole AMD APU plus an NVIDIA GPU if there is one, so idle power
+counts too. Needs build.sh. Takes about 15 minutes; keep the machine quiet and plugged in.
 
-These games go on after a match would have ended them, and SaveEnergy saves more in decided
-positions, so expect lower ratios than in the matches. The number to look at is
-energy_per_cpu_second: if it is close to 1, the CPU ratios of the matches are energy ratios too.
+The strength in the README carries over to other machines for the node budgets only: those
+games are the same everywhere. 4 ms is a larger budget on a faster processor, and the lead
+shrinks as the budget grows. "nodes per move" tells how large it is here; it was about 4,200
+where the matches were played.
 
-usage, for the half-energy mode:  energy.py ../.work/orca ../.work/orca-base --aopt SaveEnergy=85
+Without a power sensor it reports CPU time, which is NOT energy, and gives no verdict.
 """
 import argparse, itertools, json, math, os, shutil, statistics as st, sys, time
 
-HERE = os.path.dirname(os.path.abspath(__file__)); sys.path[:0] = [HERE, os.path.dirname(HERE)]
+HERE = os.path.dirname(os.path.abspath(__file__)); W = os.path.join(HERE, "..", ".work"); sys.path[:0] = [HERE, os.path.dirname(HERE)]
 from arena import Engine
 from power_bench import PowerMonitor
 
-
-def positions():
-    for g in open(os.path.join(HERE, "pgo_games.txt")):
-        fen, first, moves = g.strip().split(";"); moves = moves.split()
-        yield ["position fen " + fen + (" moves " + " ".join(moves[:i]) if i else "") for i in range(int(first), len(moves) + 1, 2)]
+TESTS = {  # limit, SaveEnergy, the most energy allowed: the matches of confirm.sh
+    "strength-2500n": ("go nodes 2500", 0, 1.0), "strength-4ms": ("go movetime 4", 10, 1.0),
+    "half-2500n": ("go nodes 2500", 85, .5), "half-4ms": ("go movetime 4", 78, .5)}
 
 
-def block(e, limit, games, secs):
-    """Joules, CPU seconds and wall seconds per move while e plays for at least secs."""
-    n, cpu, m = 0, e.cpu_ns(), a.monitor(); t = time.monotonic()
-    with m:
-        while not n or time.monotonic() - t < secs:
-            for g in games:  # always whole rounds, so that both see the same mix
-                e.new()
-                for p in g: e.go(p, limit); n += 1
-        wall = time.monotonic() - t
+def games(n):
+    for l in itertools.islice(open(os.path.join(HERE, "energy_games.txt")), n):
+        fen, _, moves = l.strip().split(";"); moves = moves.split()
+        for side in (0, 1):  # an engine plays every other move, and keeps its hash table
+            yield ["position fen " + fen + (" moves " + " ".join(moves[:i]) if i else "") for i in range(side, len(moves), 2)]
+
+
+def block(e, limit, todo, monitor):
+    """Joules, CPU time and wall time of one replay of all games, per move."""
+    n, cpu, t = 0, e.cpu_ns(), time.monotonic()
+    with monitor() as m:
+        for g in todo:
+            e.new()
+            for p in g: e.go(p, limit); n += 1
+    wall = time.monotonic() - t
     return m.result()["total_joules"] / n, (e.cpu_ns() - cpu) / 1e9 / n, wall / n
 
 
-def ratio(x):
-    """Geometric mean of the ratios of neighbouring blocks, with a 95% interval."""
-    l = [math.log(v) for v in x]; m = st.mean(l); k = len(l)
-    t = {1: 12.7, 2: 4.30, 3: 3.18, 4: 2.78, 5: 2.57, 6: 2.45, 7: 2.36, 8: 2.31, 9: 2.26}.get(k - 1, 2.2)
-    h = t * st.stdev(l) / math.sqrt(k) if k > 1 else math.inf
-    return dict(ratio=round(math.exp(m), 4), lo=round(math.exp(m - h), 4), hi=round(math.exp(m + h), 4))
+def ratio(l):
+    """Geometric mean of ratios with a 95% interval; neighbouring blocks form a pair."""
+    l = [math.log(v) for v in l]; m, k = st.mean(l), len(l)
+    t = {2: 12.71, 3: 4.30, 4: 3.18, 5: 2.78, 6: 2.57, 7: 2.45, 8: 2.36, 9: 2.31, 10: 2.26}.get(k, 2.2)
+    h = t * st.stdev(l) / math.sqrt(k)
+    return [round(math.exp(x), 4) for x in (m, m - h, m + h)]
+
+
+def nodes(path, limit, todo):
+    """Average number of nodes that an engine gets for this limit."""
+    e = Engine(path); n = []
+    for g in todo:
+        e.new()
+        for p in g:
+            e.send(p); e.send(limit); last = 0
+            while not (l := e.p.stdout.readline()).startswith("bestmove"):
+                if " nodes " in l: last = int(l.split(" nodes ")[1].split()[0])
+            n.append(last)
+    e.quit(); return round(st.mean(n))
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("a"); p.add_argument("b"); p.add_argument("--aopt", nargs="*", default=[]); p.add_argument("--bopt", nargs="*", default=[])
-    p.add_argument("--aenv", nargs="*", default=["ORCA_PRIOR=" + HERE + "/../.work/prior.bin", "ORCA_POLICY=" + HERE + "/../.work/policy.bin"])
-    p.add_argument("--benv", nargs="*", default=[]); p.add_argument("--limit", default="go nodes 2500"); p.add_argument("--blimit")
-    p.add_argument("--blocks", type=int, default=10, help="pairs of blocks"); p.add_argument("--secs", type=float, default=15)
-    p.add_argument("--sensor", help="a file that holds microwatts, instead of the one power_bench.py finds"); p.add_argument("--core", type=int, default=0)
-    a = p.parse_args(); os.sched_setaffinity(0, {a.core}); kv = lambda s: dict(x.split("=", 1) for x in s)
-    gpu = {} if shutil.which("nvidia-smi") else dict(gpu_reader=None)
-    a.monitor = lambda: PowerMonitor(apu_path=a.sensor, **gpu)
-    os.sched_setaffinity(0, {a.core}); games = list(positions())
-    A, B = Engine(a.a, kv(a.aenv), kv(a.aopt)), Engine(a.b, kv(a.benv), kv(a.bopt)); sensor = a.monitor().apu_path; r = {A: [], B: []}
-    for e in (A, B): block(e, a.limit, games[:2], 0)  # warm up
-    os.sched_setaffinity(0, range(os.cpu_count()))  # the sensor thread should not share the engines' core
-    for e in itertools.islice(itertools.cycle((A, B, B, A)), 2 * a.blocks):
-        r[e].append(block(e, (a.blimit or a.limit) if e is B else a.limit, games, a.secs))
-    col = lambda i: ratio([x[i] / y[i] for x, y in zip(r[A], r[B])])
-    out = dict(sensor=sensor, blocks=a.blocks, cpu=col(1), wall=col(2))
-    if sensor:
-        out["energy"] = col(0); out["energy_per_cpu_second"] = ratio([x[0] / x[1] / (y[0] / y[1]) for x, y in zip(r[A], r[B])])
-        out["joules_per_move"] = [round(st.mean(x[0] for x in r[e]), 5) for e in (A, B)]
-    else: out["note"] = "no power sensor: this is CPU time, not energy"
-    print(json.dumps(out))
-    A.quit(); B.quit()
+    p.add_argument("tests", nargs="*", help="default: all of " + ", ".join(TESTS))
+    p.add_argument("--orca", default=W + "/orca"); p.add_argument("--base", default=W + "/orca-base")
+    p.add_argument("--pairs", type=int, default=5, help="pairs of blocks per test, at least 2"); p.add_argument("--games", type=int, default=64)
+    p.add_argument("--save-energy", type=int, help="use this setting instead of the one of the matches"); p.add_argument("--core", type=int, default=0)
+    p.add_argument("--sensor", help="a file that holds microwatts, instead of the one that power_bench.py finds"); p.add_argument("--out", help="append the results to this file")
+    a = p.parse_args(); todo = list(games(a.games)); gpu = {} if shutil.which("nvidia-smi") else dict(gpu_reader=None)
+    monitor = lambda: PowerMonitor(apu_path=a.sensor, **gpu); sensor = monitor().apu_path
+    tables = dict(ORCA_PRIOR=W + "/prior.bin", ORCA_POLICY=W + "/policy.bin"); cores = os.sched_getaffinity(0)
+    if not sensor: print("No power sensor here: this is CPU time, not energy.")
+    for name in a.tests or TESTS:
+        limit, save, most = TESTS[name]; save = save if a.save_energy is None else a.save_energy
+        os.sched_setaffinity(0, {a.core})  # the engines inherit this; the sensor's thread should run elsewhere
+        A, B = Engine(a.orca, tables, dict(SaveEnergy=save)), Engine(a.base); per = nodes(a.base, limit, todo[:12]); r = {A: [], B: []}
+        os.sched_setaffinity(0, cores)
+        for e in (A, B): block(e, limit, todo[:12], monitor)  # warm up
+        for e in itertools.islice(itertools.cycle((A, B, B, A)), 2 * max(2, a.pairs)): r[e].append(block(e, limit, todo, monitor))
+        col = lambda i: ratio([x[i] / y[i] for x, y in zip(r[A], r[B])])
+        d = dict(test=name, SaveEnergy=save, limit=limit, stockfish_nodes_per_move=per, sensor=sensor, cpu=col(1), wall=col(2))
+        line = f"{name:15s} Stockfish {per} nodes per move, CPU time {d['cpu'][0]:.3f} ({d['cpu'][1]:.3f} to {d['cpu'][2]:.3f})"
+        if sensor:
+            x = d["energy"] = col(0); d["joules_per_move"] = [round(st.mean(y[0] for y in r[e]), 5) for e in (A, B)]
+            d["verdict"] = "met" if x[2] <= most else "not met" if x[1] > most else "unclear"
+            line += f", ENERGY {x[0]:.3f} ({x[1]:.3f} to {x[2]:.3f}), at most {most} allowed: {d['verdict']}"
+        print(line, flush=True); A.quit(); B.quit()
+        if a.out: open(a.out, "a").write(json.dumps(d) + "\n")
