@@ -58,8 +58,8 @@ The size of the tree does not depend on knowing the time limit. When all copies 
 constants, the engine gives Stockfish's signature.
 
 Development matches of a prototype against Stockfish 19. It moved the constants over in 16 steps
-between 2,500 and 250,000 nodes. These are not confirmed on fresh openings, and **the compiled
-version in this directory has not played yet**. The results in `README.md` belong to commit c0d0462.
+between 2,500 and 250,000 nodes. These are not confirmed on fresh openings, and the results in
+`README.md` belong to commit c0d0462, which has one set of constants.
 
 | Per move | Games | No change of constants | Gradual change | The same, keeping the head |
 |---|---:|---:|---:|---:|
@@ -70,6 +70,20 @@ At 4 ms the gradual change cost nothing (+4 ±10 against the same engine without
 A sudden change at 25,000 nodes is much worse than the gradual one: −24 (−35 to −13) at 50 ms per
 move, 1,200 games. Ending the change at 1,000,000 nodes instead of 250,000 made no difference
 (+4 ±10). Constants in between are better there than either end, which is why there are four copies.
+
+Development matches of the compiled four-copy engine. Its first copy held newer constants than
+`tuned.json` (they are being tuned further and will be added once confirmed), so the first two
+rows measure those and the cost of the copies together:
+
+| Per move | Opponent | Games | Elo | CPU time |
+|---|---|---:|---:|---:|
+| 2,500 nodes | c0d0462 | 2,000 | +12 (+2 to +22) | 1.02× |
+| 4 ms | c0d0462 | 2,000 | +6 (−4 to +16) | 1.00× |
+| 50 ms | the prototype | 1,200 | +10 (−1 to +20) | 1.00× |
+| 100 ms | Stockfish 19 | 696 | +3 (−9 to +16) | 1.00× |
+
+So the prototype's +18 at 100 ms did not repeat. The compiled engine is about level with
+Stockfish 19 there; a lead is not shown, and a deficit of up to 9 Elo is not ruled out.
 
 ## Lessons
 
