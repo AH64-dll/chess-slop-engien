@@ -44,7 +44,7 @@ def test_patch_and_constants(tmp_path):
     subprocess.run(["sh", str(HERE / "build.sh"), "tree", str(tmp_path / "t")], check=True, capture_output=True)
     run = lambda *a: subprocess.run([sys.executable, str(HERE / "parametrize.py"), *map(str, a)], check=True, capture_output=True)
     src = tmp_path / "t/src"
-    run(src, HERE / "tuned.json")
+    run(src, HERE / "tuned.json", HERE / "gears.json")
     params = json.loads((src / "orca_defaults.json").read_text()); tuned = json.loads((HERE / "tuned.json").read_text())
     assert set(tuned) <= set(params), set(tuned) - set(params)
     text = (src / "orca_params.h").read_text()
@@ -52,6 +52,12 @@ def test_patch_and_constants(tmp_path):
     for n, v in tuned.items():
         assert f"constexpr int {n} = {v};" in text or f" {n} = {v}" in search, n
     assert set(json.loads((HERE / "spsa_spec.json").read_text())) <= set(params)
+    # The later gears hold Stockfish's constants, apart from what gears.json says
+    gears = json.loads((HERE / "gears.json").read_text()); sets = text.split("template<> struct K<")[1:]
+    assert len(sets) == 1 + len(gears) and "{%s, 0}" % ", ".join(str(g["from"]) for g in gears) in text
+    for g, s in zip(gears, sets[1:]):
+        changed = {n: int(v) for n, v in re.findall(r"constexpr int (\w+) = (-?\d+);  // was", s)}
+        assert changed == g["values"]
 
 
 @native
@@ -62,10 +68,13 @@ def test_stock_stays_stock():
 @source
 @pytest.mark.skipif("ORCA_SLOW" not in os.environ, reason="compiles an engine; set ORCA_SLOW=1")
 def test_every_change_can_be_switched_off(tmp_path):
-    """Built with -DORCA_STOCK and Stockfish's constants, the patched source searches exactly like it."""
+    """Built with -DORCA_STOCK and Stockfish's constants, the patched source searches exactly like it,
+    even though it changes gear twice in every search of some size."""
     subprocess.run(["sh", str(HERE / "build.sh"), "tree", str(tmp_path / "t")], check=True, capture_output=True)
     src = tmp_path / "t/src"
-    subprocess.run([sys.executable, str(HERE / "parametrize.py"), str(src)], check=True, capture_output=True)
+    (tmp_path / "none").write_text("{}")
+    (tmp_path / "gears").write_text('[{"from": 1000, "values": {}}, {"from": 5000, "values": {}}]')
+    subprocess.run([sys.executable, str(HERE / "parametrize.py"), str(src), str(tmp_path / "none"), str(tmp_path / "gears")], check=True, capture_output=True)
     subprocess.run(["make", "-C", str(src), "-j4", "build", "ARCH=native"], check=True, capture_output=True,
                    env={**os.environ, "CXXFLAGS": "-DORCA_STOCK"})
     assert bench(src / "stockfish") == SIGNATURE
@@ -83,7 +92,7 @@ def test_tunable_engine_starts_from_the_same_constants():
 
 
 @native
-@pytest.mark.parametrize("limit", ["nodes 1", "nodes 300", "nodes 2500", "cputime 500", "movetime 2", "depth 3", "wtime 500 btime 500"])
+@pytest.mark.parametrize("limit", ["nodes 1", "nodes 300", "nodes 2500", "cputime 500", "movetime 2", "depth 3", "wtime 500 btime 500", "nodes 40000"])
 @pytest.mark.parametrize("save", [0, 50, 100])
 def test_plays_legal_moves_at_any_budget(limit, save):
     e = arena.Engine(str(ORCA), TABLES, {"SaveEnergy": save}); played = []

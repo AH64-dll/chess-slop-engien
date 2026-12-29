@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds, under ../.work:
 #   orca-base   unmodified Stockfish 19, with its own profile build
-#   orca        patched, with the tuned constants of tuned.json compiled in
+#   orca        patched, with the constants of tuned.json (small trees) and gears.json
+#               (large ones) compiled in
 #   orca-tune   patched, with every constant a UCI option, for spsa.py
 # All three use the same compiler: clang if it is installed, because it makes stock
 # Stockfish faster too. The patched engines are profiled on short games (pgo.py), and
@@ -31,7 +32,7 @@ one() { # name, patched?, tunable?
         make -C "$t/src" -j"$J" profile-build "$4" "$5"
     else
         # Flags must go through CXXFLAGS and LDFLAGS: profile-build overwrites EXTRACXXFLAGS
-        if [ "$3" = 1 ]; then "$py" "$here/parametrize.py" "$t/src"; f=-DORCA_TUNE; else "$py" "$here/parametrize.py" "$t/src" "$here/tuned.json"; f=; fi
+        "$py" "$here/parametrize.py" "$t/src" "$here/tuned.json" "$here/gears.json"; f=; [ "$3" = 0 ] || f=-DORCA_TUNE
         ORCA_PRIOR=$W/prior.bin ORCA_POLICY=$W/policy.bin CXXFLAGS=$f LDFLAGS=-Wl,--emit-relocs \
             make -C "$t/src" -j"$J" profile-build "$4" "$5" PGOBENCH="$py $here/pgo.py ./stockfish"
         [ "$3" = 1 ] || bolt "$t/src/stockfish"

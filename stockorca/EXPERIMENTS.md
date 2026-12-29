@@ -47,6 +47,26 @@ many were run, so the best ones are flattered. The claims in the
 | Smaller hash table, fetching network rows earlier, interleaving rows, vector index lookup | slower or no gain | the network code is already limited by plain arithmetic |
 | First attempt at tuning all constants | -67.8 and -96.4 | two blends were tuned apart, see below |
 
+## In progress: gears for longer searches
+
+The tuned constants lose their value as the tree grows: +148 Elo at 2,500 nodes, +20 at 25,000,
+none at 100,000. So the search now exists in two compiled copies. It starts with the constants of
+`tuned.json` and changes to those of `gears.json` at 25,000 nodes, in the middle of an iteration
+if need be. The second set is Stockfish's own, without the move-guessing head and with the
+continuation histories that small trees leave out. With Stockfish's constants in every gear the
+engine still gives Stockfish's signature.
+
+Development matches of a prototype against Stockfish 19. It moved the constants over in 16 steps
+between 2,500 and 250,000 nodes. These are not confirmed on fresh openings, and **the compiled
+version in this directory has not played yet**. The results in `README.md` belong to commit c0d0462.
+
+| Per move | Games | No change of constants | Gradual change | The same, keeping the head |
+|---|---:|---:|---:|---:|
+| 25 ms | 1,200 each | +21 (+9 to +32) | +37 (+25 to +49) | +39 (+28 to +50) |
+| 100 ms | 696 each | −9 (−22 to +3) | +18 (+5 to +32) | +2 (−12 to +15) |
+
+At 4 ms the gradual change cost nothing (+4 ±10 against the same engine without it, 2,000 games).
+
 ## Lessons
 
 - **The first tuning run walked the wrong way.** Two pairs of blend weights have to add up

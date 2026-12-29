@@ -118,6 +118,7 @@ adjudicated in `arena.py`: a win at |score| >= 700 cp for 6 plies, a draw at |sc
 | File | Purpose |
 |---|---|
 | `stockorca.patch`, `parametrize.py`, `tuned.json` | the changes to Stockfish, the hooks for its constants, their tuned values |
+| `gears.json` | the constants for larger trees, and the size at which the search changes to them (in progress, see `EXPERIMENTS.md`) |
 | `prior.bin.xz`, `policy.bin.xz` | the learned starting tables and the move-guessing head |
 | `mkprior.py`, `policy/policy.sh` | regenerate those two |
 | `spsa.py`, `spsa_spec.json` | tune further, starting from the current values |

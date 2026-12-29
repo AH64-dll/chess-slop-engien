@@ -64,11 +64,74 @@ index c4c0578..8c2d1c9 100644
      const OptionsMap& get_options() const;
      OptionsMap&       get_options();
  
+diff --git a/src/evaluate.cpp b/src/evaluate.cpp
+index 7ec314f..26fc780 100644
+--- a/src/evaluate.cpp
++++ b/src/evaluate.cpp
+@@ -27,6 +27,7 @@
+ #include <memory>
+ #include <sstream>
+ 
++#include "history.h"
+ #include "misc.h"
+ #include "nnue/network.h"
+ #include "nnue/nnue_misc.h"
+@@ -39,6 +40,7 @@ namespace Stockfish {
+ 
+ // Evaluate is the evaluator for the outer world. It returns a static evaluation
+ // of the position from the point of view of the side to move.
++template<int G>
+ Value Eval::evaluate(const Eval::NNUE::Network&     network,
+                      const Position&                pos,
+                      Eval::NNUE::AccumulatorStack&  accumulators,
+@@ -68,6 +70,13 @@ Value Eval::evaluate(const Eval::NNUE::Network&     network,
+     return v;
+ }
+ 
++#define GEAR(G) \
++    template Value Eval::evaluate<G>(const Eval::NNUE::Network&, const Position&, \
++                                     Eval::NNUE::AccumulatorStack&, \
++                                     Eval::NNUE::AccumulatorCaches&, int);
++ORCA_EACH_GEAR(GEAR)
++#undef GEAR
++
+ // Like evaluate(), but instead of returning a value, it returns
+ // a string (suitable for outputting to stdout) that contains the detailed
+ // descriptions and values of each evaluation term. Useful for debugging.
+@@ -92,7 +101,7 @@ std::string Eval::trace(Position& pos, const Eval::NNUE::Network& network) {
+     v = pos.side_to_move() == WHITE ? v : -v;
+     ss << "NNUE evaluation        " << 0.01 * UCIEngine::to_cp(v, pos) << " (white side)\n";
+ 
+-    v = evaluate(network, pos, *accumulators, *caches, VALUE_ZERO);
++    v = evaluate<0>(network, pos, *accumulators, *caches, VALUE_ZERO);
+     v = pos.side_to_move() == WHITE ? v : -v;
+ 
+     ss << "Final evaluation      ";
+diff --git a/src/evaluate.h b/src/evaluate.h
+index 84e7c09..805d194 100644
+--- a/src/evaluate.h
++++ b/src/evaluate.h
+@@ -43,6 +43,7 @@ class AccumulatorStack;
+ 
+ std::string trace(Position& pos, const Eval::NNUE::Network& network);
+ 
++template<int G>
+ Value evaluate(const NNUE::Network&           network,
+                const Position&                pos,
+                Eval::NNUE::AccumulatorStack&  accumulators,
 diff --git a/src/history.h b/src/history.h
-index 53883dd..dc1d4ec 100644
+index 53883dd..fe374ae 100644
 --- a/src/history.h
 +++ b/src/history.h
-@@ -41,6 +41,15 @@ constexpr int CORRHIST_BASE_SIZE       = UINT_16_HISTORY_SIZE;
+@@ -31,6 +31,7 @@
+ 
+ #include "memory.h"
+ #include "misc.h"
++#include "orca_params.h"
+ #include "position.h"
+ 
+ namespace Stockfish {
+@@ -41,6 +42,28 @@ constexpr int CORRHIST_BASE_SIZE       = UINT_16_HISTORY_SIZE;
  constexpr int CORRECTION_HISTORY_LIMIT = 1024;
  constexpr int LOW_PLY_HISTORY_SIZE     = 5;
  
@@ -81,10 +144,23 @@ index 53883dd..dc1d4ec 100644
 +constexpr bool ORCA_TINY = true;
 +#endif
 +
++// Stock Orca: what works in a tree of a few thousand nodes does not in one of a million.
++// The search exists in several gears, each compiled with its own constants, and shifts up
++// when the tree outgrows one, even in the middle of an iteration. GEAR_NODES are the sizes
++// at which it does. parametrize.py writes orca_params.h; without it there is one gear.
++constexpr int GEARS = ORCA_GEARS;
++#if ORCA_GEARS == 1
++    #define ORCA_EACH_GEAR(X) X(0)
++#elif ORCA_GEARS == 2
++    #define ORCA_EACH_GEAR(X) X(0) X(1)
++#else
++    #define ORCA_EACH_GEAR(X) X(0) X(1) X(2)
++#endif
++
  static_assert((PAWN_HISTORY_BASE_SIZE & (PAWN_HISTORY_BASE_SIZE - 1)) == 0,
                "PAWN_HISTORY_BASE_SIZE has to be a power of 2");
  
-@@ -125,11 +134,11 @@ struct DynStats {
+@@ -125,11 +148,11 @@ struct DynStats {
  // during the current search, and is used for reduction and move ordering decisions.
  // It uses 2 tables (one for each color) indexed by the move's from and to squares,
  // see https://www.chessprogramming.org/Butterfly_Boards
@@ -136,11 +212,15 @@ index 9a557c8..3794667 100644
      return std::chrono::duration_cast<std::chrono::milliseconds>(
               std::chrono::steady_clock::now().time_since_epoch())
 diff --git a/src/movepick.cpp b/src/movepick.cpp
-index b97508a..f0c4c61 100644
+index b97508a..cca7f2d 100644
 --- a/src/movepick.cpp
 +++ b/src/movepick.cpp
-@@ -194,6 +194,12 @@ MovePicker::MovePicker(const Position& p, Move ttm, int th, const CapturePieceTo
- template<GenType Type>
+@@ -191,9 +191,15 @@ MovePicker::MovePicker(const Position& p, Move ttm, int th, const CapturePieceTo
+ // Assigns a numerical value to each move in a list, used for sorting.
+ // Captures are ordered by Most Valuable Victim (MVV), preferring captures
+ // with a good history. Quiet moves are ordered using the history tables.
+-template<GenType Type>
++template<GenType Type, int G>
  ExtMove* MovePicker::score(const MoveList<Type>& ml) {
  
 +    // All policy scores at once, written past the end of a block of four at most
@@ -173,7 +253,7 @@ index b97508a..f0c4c61 100644
 -            m.value += (*continuationHistory[2])[pc][to];
 -            m.value += (*continuationHistory[3])[pc][to];
 -            m.value += (*continuationHistory[5])[pc][to];
-+            if constexpr (!ORCA_TINY)
++            if (!ORCA_TINY || 0 >= 8)  // ply4
 +            {
 +                m.value += (*continuationHistory[2])[pc][to];
 +                m.value += (*continuationHistory[3])[pc][to];
@@ -206,13 +286,13 @@ index b97508a..f0c4c61 100644
          }
      }
      return it;
-@@ -272,6 +289,43 @@ Move MovePicker::select(Pred filter) {
+@@ -272,9 +289,47 @@ Move MovePicker::select(Pred filter) {
      return Move::none();
  }
  
 +// Stock Orca: next_move() is called for every move tried but a list is made once per
 +// node, so keep the list making out of its frame.
-+template<GenType Type>
++template<GenType Type, int G>
 +#if defined(__GNUC__)
 +__attribute__((noinline))
 +#endif
@@ -225,7 +305,7 @@ index b97508a..f0c4c61 100644
 +        if (policy)
 +            policy->prepare(pos);
 +
-+        endCur = endGenerated = score<QUIETS>(ml);
++        endCur = endGenerated = score<QUIETS, G>(ml);
 +
 +        top = std::numeric_limits<int>::min();
 +        for (const ExtMove* m = cur; m < endCur; ++m)
@@ -236,12 +316,12 @@ index b97508a..f0c4c61 100644
 +    else if constexpr (Type == CAPTURES)
 +    {
 +        cur = endBadCaptures = moves;
-+        endCur = endCaptures = score<CAPTURES>(ml);
++        endCur = endCaptures = score<CAPTURES, G>(ml);
 +    }
 +    else
 +    {
 +        cur    = moves;
-+        endCur = endGenerated = score<EVASIONS>(ml);
++        endCur = endGenerated = score<EVASIONS, G>(ml);
 +    }
 +
 +    partial_insertion_sort(cur, endCur, limit);
@@ -250,7 +330,11 @@ index b97508a..f0c4c61 100644
  // This is the most important method of the MovePicker class. We emit one
  // new pseudo-legal move on every call until there are no more moves left,
  // picking the move with the highest score from a list of generated moves.
-@@ -291,16 +345,10 @@ top:
++template<int G>
+ Move MovePicker::next_move() {
+ 
+     constexpr int goodQuietThreshold = -14000;
+@@ -291,16 +346,10 @@ top:
  
      case CAPTURE_INIT :
      case PROBCUT_INIT :
@@ -262,14 +346,14 @@ index b97508a..f0c4c61 100644
 -
 -        partial_insertion_sort(cur, endCur, std::numeric_limits<int>::min());
 +    case QCAPTURE_INIT :
-+        fill<CAPTURES>();
++        fill<CAPTURES, G>();
          ++stage;
          goto top;
 -    }
  
      case GOOD_CAPTURE :
          if (select([&]() {
-@@ -316,13 +364,7 @@ top:
+@@ -316,13 +365,7 @@ top:
  
      case QUIET_INIT :
          if (!skipQuiets)
@@ -280,11 +364,11 @@ index b97508a..f0c4c61 100644
 -
 -            partial_insertion_sort(cur, endCur, -3560 * depth);
 -        }
-+            fill<QUIETS>();
++            fill<QUIETS, G>();
  
          ++stage;
          [[fallthrough]];
-@@ -355,16 +397,10 @@ top:
+@@ -355,16 +398,10 @@ top:
  
          return Move::none();
  
@@ -296,15 +380,26 @@ index b97508a..f0c4c61 100644
 -
 -        partial_insertion_sort(cur, endCur, std::numeric_limits<int>::min());
 +    case EVASION_INIT :
-+        fill<EVASIONS>();
++        fill<EVASIONS, G>();
          ++stage;
          [[fallthrough]];
 -    }
  
      case EVASION :
      case QCAPTURE :
+@@ -378,6 +415,10 @@ top:
+     return Move::none();  // Silence warning
+ }
+ 
++#define GEAR(G) template Move MovePicker::next_move<G>();
++ORCA_EACH_GEAR(GEAR)
++#undef GEAR
++
+ void MovePicker::skip_quiet_moves() { skipQuiets = true; }
+ 
+ }  // namespace Stockfish
 diff --git a/src/movepick.h b/src/movepick.h
-index 34c9fb3..92ae9ef 100644
+index 34c9fb3..cf7cb5d 100644
 --- a/src/movepick.h
 +++ b/src/movepick.h
 @@ -20,6 +20,7 @@
@@ -315,7 +410,7 @@ index 34c9fb3..92ae9ef 100644
  #include "movegen.h"
  #include "types.h"
  
-@@ -48,6 +49,12 @@ class MovePicker {
+@@ -48,20 +49,33 @@ class MovePicker {
                 const SharedHistories*,
                 int);
      MovePicker(const Position&, Move, int, const CapturePieceToHistory*);
@@ -325,14 +420,17 @@ index 34c9fb3..92ae9ef 100644
 +    void set_hints(const Move* k, Square s) { killers[0] = k[0], killers[1] = k[1], last = s; }
 +    // How far the last quiet move returned was behind the best one of the node
 +    int gap() const { return top - (cur - 1)->value; }
++    template<int G>
      Move next_move();
      void skip_quiet_moves();
  
-@@ -56,12 +63,18 @@ class MovePicker {
+    private:
+     template<typename Pred>
      Move select(Pred);
-     template<GenType T>
+-    template<GenType T>
++    template<GenType T, int G>
      ExtMove* score(const MoveList<T>&);
-+    template<GenType T>
++    template<GenType T, int G>
 +    void fill();
  
      const Position&              pos;
@@ -364,6 +462,20 @@ index 4bcae52..d5634f0 100644
      NetworkOutput evaluate(const Position&    pos,
                             AccumulatorStack&  accumulatorStack,
                             AccumulatorCaches& cache) const;
+diff --git a/src/orca_params.h b/src/orca_params.h
+new file mode 100644
+index 0000000..7931471
+--- /dev/null
++++ b/src/orca_params.h
+@@ -0,0 +1,8 @@
++// Stock Orca: replaced by parametrize.py, which gives the search its constants
++#ifndef ORCA_PARAMS_H_INCLUDED
++#define ORCA_PARAMS_H_INCLUDED
++#define ORCA_GEARS 1
++namespace Stockfish {
++constexpr unsigned long long GEAR_NODES[ORCA_GEARS] = {0};
++}
++#endif
 diff --git a/src/policy.h b/src/policy.h
 new file mode 100644
 index 0000000..aff7998
@@ -548,7 +660,7 @@ index 0000000..aff7998
 +
 +#endif
 diff --git a/src/search.cpp b/src/search.cpp
-index b7e6329..91ec4ce 100644
+index b7e6329..1352220 100644
 --- a/src/search.cpp
 +++ b/src/search.cpp
 @@ -17,6 +17,13 @@
@@ -585,7 +697,7 @@ index b7e6329..91ec4ce 100644
 +int PriorMain = 100, PriorCapt = 100, PriorCont = 100, PriorCorr = 100, PriorPawn = 100;
 +TUNE(SetRange(0, 400), PriorMain, PriorCapt, PriorCont, PriorCorr, PriorPawn);
 +
- namespace {
++namespace {
 +constexpr usize P_MAIN = 2 * 65536, P_CAPT = 16 * 64 * 8, P_CONT = 4 * 1024 * 1024,
 +                P_CORR = 1024 * 1024, P_PAWN = 1024;
 +}  // namespace
@@ -603,7 +715,7 @@ index b7e6329..91ec4ce 100644
 +    }();
 +    return p;
 +}
-+namespace {
+ namespace {
 +// The prior file keeps Stockfish's sparse 64K move index; this says which of its
 +// entries a colour can reach, so that they map one to one onto Move::hist().
 +bool reachable(int raw, int c) {
@@ -653,7 +765,23 @@ index b7e6329..91ec4ce 100644
  
  constexpr u64 NODES_LIMIT_OUTPUT = 10'000'000;
  
-@@ -113,7 +193,7 @@ void update_correction_history(const Position& pos,
+@@ -82,6 +162,7 @@ using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
+ // (*Scaler) All tuned parameters at time controls shorter than
+ // optimized for require verifications at longer time controls.
+ 
++template<int G>
+ int correction_value(const Worker& w, const Position& pos, const Stack* const ss) {
+     const Color us     = pos.side_to_move();
+     const auto  m      = (ss - 1)->currentMove;
+@@ -106,6 +187,7 @@ Value to_corrected_static_eval(const Value v, const int cv) {
+     return std::clamp(v + cv / 131072, VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
+ }
+ 
++template<int G>
+ void update_correction_history(const Position& pos,
+                                Stack* const    ss,
+                                Search::Worker& workerThread,
+@@ -113,7 +195,7 @@ void update_correction_history(const Position& pos,
      const Move  m  = (ss - 1)->currentMove;
      const Color us = pos.side_to_move();
  
@@ -662,7 +790,7 @@ index b7e6329..91ec4ce 100644
      auto&         shared        = workerThread.sharedHistory;
  
      shared.pawn_correction_entry(pos)[us].pawn << bonus;
-@@ -130,6 +210,9 @@ void update_correction_history(const Position& pos,
+@@ -130,13 +212,19 @@ void update_correction_history(const Position& pos,
      }
  }
  
@@ -672,10 +800,27 @@ index b7e6329..91ec4ce 100644
  // Add a small random component to draw evaluations to avoid 3-fold blindness
  Value value_draw(usize nodes) { return VALUE_DRAW - 1 + Value(nodes & 0x2); }
  Value value_to_tt(Value v, int ply);
-@@ -192,6 +275,42 @@ void Search::Worker::start_searching() {
+ Value value_from_tt(Value v, int ply, int r50c);
+-void  update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus);
+-void  update_quiet_histories(
++template<int G>
++void update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus);
++template<int G>
++void update_quiet_histories(
+    const Position& pos, Stack* ss, Search::Worker& workerThread, Move move, int bonus);
++template<int G>
+ void update_all_stats(const Position& pos,
+                       Stack*          ss,
+                       Search::Worker& workerThread,
+@@ -192,6 +280,47 @@ void Search::Worker::start_searching() {
  
      accumulatorStack.reset();
  
++#ifdef ORCA_TUNE
++    if (is_mainthread() && Gears::reset())
++        set_reductions();
++#endif
++
 +    if (collector.f)
 +    {
 +        static PRNG rng(now() | 1);
@@ -715,7 +860,19 @@ index b7e6329..91ec4ce 100644
      // Non-main threads go directly to iterative_deepening()
      if (!is_mainthread())
      {
-@@ -323,11 +442,49 @@ bool Search::Worker::iterative_deepening() {
+@@ -231,6 +360,11 @@ void Search::Worker::start_searching() {
+     // Wait until all threads have finished
+     threads.wait_for_search_finished();
+ 
++#ifdef ORCA_TUNE
++    if (Gears::park())
++        set_reductions();
++#endif
++
+     // When playing in 'nodes as time' mode, subtract the searched nodes from
+     // the available ones before exiting.
+     if (limits.npmsec)
+@@ -323,11 +457,49 @@ bool Search::Worker::iterative_deepening() {
      int  searchAgainCounter = 0;
      bool uciPvSent          = false;
  
@@ -768,7 +925,7 @@ index b7e6329..91ec4ce 100644
  
      // Iterative deepening loop until requested to stop or the target depth is reached
      while (rootDepth + 1 < MAX_PLY && !threads.stop
-@@ -347,7 +504,8 @@ bool Search::Worker::iterative_deepening() {
+@@ -347,7 +519,8 @@ bool Search::Worker::iterative_deepening() {
          for (usize i = 0; i < rootMoves.size(); ++i)
          {
              rootMoves[i].previousScore      = rootMoves[i].score;
@@ -778,7 +935,7 @@ index b7e6329..91ec4ce 100644
              rootMoves[i].previousScoreExact = i < multiPV;
          }
  
-@@ -385,8 +543,10 @@ bool Search::Worker::iterative_deepening() {
+@@ -385,14 +558,16 @@ bool Search::Worker::iterative_deepening() {
              // Start with a small aspiration window and, in the case of a fail
              // high/low, enlarge the window progressively.
              int failedHighCnt = 0;
@@ -789,7 +946,14 @@ index b7e6329..91ec4ce 100644
                  // Adjust the effective depth searched, but ensure at least one
                  // effective increment for every four searchAgain steps (see issue #2717).
                  Depth adjustedDepth =
-@@ -400,7 +560,8 @@ bool Search::Worker::iterative_deepening() {
+                   std::max(1, rootDepth - failedHighCnt - 3 * (searchAgainCounter + 1) / 4);
+                 rootDelta = beta - alpha;
+-                bestValue = search<Root>(rootPos, ss, alpha, beta, adjustedDepth, false);
++                bestValue = search<Root, 0>(rootPos, ss, alpha, beta, adjustedDepth, false);
+ 
+                 // Bring the best move to the front. It is critical that sorting
+                 // is done with a stable algorithm because all the values but the
+@@ -400,7 +575,8 @@ bool Search::Worker::iterative_deepening() {
                  // and we want to keep the same order for all the moves except the
                  // new PV that goes to the front. Note that in the case of MultiPV
                  // search the already searched PV lines are preserved.
@@ -799,7 +963,7 @@ index b7e6329..91ec4ce 100644
  
                  // If search has been stopped, we break immediately. Sorting is
                  // safe because RootMoves is still valid, although it refers to
-@@ -490,9 +651,11 @@ bool Search::Worker::iterative_deepening() {
+@@ -490,9 +666,11 @@ bool Search::Worker::iterative_deepening() {
              }
  
              // Sort the PV lines searched so far and update the GUI
@@ -813,7 +977,7 @@ index b7e6329..91ec4ce 100644
              {
                  main_manager()->output_pv(*this, threads, tt, rootDepth);
                  uciPvSent = (pvIdx + 1 == multiPV);
-@@ -565,6 +728,28 @@ bool Search::Worker::iterative_deepening() {
+@@ -565,6 +743,28 @@ bool Search::Worker::iterative_deepening() {
              th->worker->bestMoveChanges = 0;
          }
  
@@ -842,8 +1006,24 @@ index b7e6329..91ec4ce 100644
          // Do we have time for the next iteration? Can we stop searching now?
          if (limits.use_time_management() && !threads.stop && !mainThread->stopOnPonderhit)
          {
-@@ -688,15 +873,20 @@ void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
+@@ -686,17 +886,36 @@ void Search::Worker::undo_move(Position& pos, const Move move) {
+ void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
  
+ 
++template<int G>
++void Search::Worker::set_reductions() {
++    static const auto logs = [] {
++        std::array<double, MAX_MOVES> l{};
++        for (usize i = 1; i < l.size(); ++i)
++            l[i] = std::log(i);
++        return l;
++    }();
++    for (usize i = 1; i < logs.size(); ++i)
++        reductions[G][i] = int(2872 / 128.0 * logs[i]);
++    if constexpr (G + 1 < GEARS)
++        set_reductions<G + 1>();
++}
++
  // Reset histories, usually before a new game
  void Search::Worker::clear() {
 -    mainHistory.fill(-5);
@@ -867,24 +1047,25 @@ index b7e6329..91ec4ce 100644
          for (bool inCheck : {false, true})
              for (StatsType c : {NoCaptures, Captures})
                  for (auto& to : continuationHistory[inCheck][c])
-@@ -704,14 +894,63 @@ void Search::Worker::clear() {
+@@ -704,23 +923,75 @@ void Search::Worker::clear() {
                          h.fill(-586);
  
      ttMoveHistory = 0;
 +    lastRootPly   = -9;
 +    policyCache.clear();
- 
--    for (auto& to : continuationCorrectionHistory)
--        for (auto& h : to)
--            h.fill(5);
++
 +    if (!learned)
 +        for (auto& to : continuationCorrectionHistory)
 +            for (auto& h : to)
 +                h.fill(5);
  
-     for (usize i = 1; i < reductions.size(); ++i)
-         reductions[i] = int(2872 / 128.0 * std::log(i));
+-    for (auto& to : continuationCorrectionHistory)
+-        for (auto& h : to)
+-            h.fill(5);
++    set_reductions();
  
+-    for (usize i = 1; i < reductions.size(); ++i)
+-        reductions[i] = int(2872 / 128.0 * std::log(i));
 +    // Stock Orca: start from learned tables. Scaling is cached so that a new
 +    // game costs a copy, like the constant fills above.
 +    if (const auto& P = prior().d; learned)
@@ -930,11 +1111,34 @@ index b7e6329..91ec4ce 100644
 +        for (usize i = numaThreadIdx * n / numaTotal; i < e; ++i)
 +            std::memcpy(static_cast<void*>(&sharedHistory.pawnHistory[i]), q, P_PAWN * 2);
 +    }
-+
+ 
      refreshTable.clear(network[numaAccessToken]);
  }
  
-@@ -775,7 +1014,7 @@ Value Search::Worker::search(
+ 
+ // Main search function for both PV and non-PV nodes
+-template<NodeType nodeType>
++template<NodeType nodeType, int G>
+ Value Search::Worker::search(
+   Position& pos, Stack* ss, Value alpha, Value beta, Depth depth, const bool cutNode) {
+ 
++    if constexpr (G + 1 < GEARS)
++        if (threads.gear.load(std::memory_order_relaxed) > G)
++            return search<nodeType, G + 1>(pos, ss, alpha, beta, depth, cutNode);
++
+     constexpr bool PvNode   = nodeType != NonPV;
+     constexpr bool rootNode = nodeType == Root;
+     const bool     allNode  = !(PvNode || cutNode);
+@@ -728,7 +999,7 @@ Value Search::Worker::search(
+ 
+     // Dive into quiescence search when the depth reaches zero
+     if (depth <= 0)
+-        return qsearch<PvNode ? PV : NonPV>(pos, ss, alpha, beta);
++        return qsearch<PvNode ? PV : NonPV, G>(pos, ss, alpha, beta);
+ 
+     // Limit the depth if extensions made it too large
+     depth = std::min(depth, MAX_PLY - 1);
+@@ -775,7 +1046,7 @@ Value Search::Worker::search(
                          && (ss - 1)->currentMove == lastIterationIdxPV[ss->ply - 1]));
  
      // Check for the available remaining time
@@ -943,7 +1147,57 @@ index b7e6329..91ec4ce 100644
          main_manager()->check_time(*this);
  
      // Used to send selDepth info to GUI (selDepth counts from 1, ply from 0)
-@@ -933,7 +1172,7 @@ Value Search::Worker::search(
+@@ -787,7 +1058,7 @@ Value Search::Worker::search(
+         // Step 2. Check for aborted search or immediate draw
+         if (threads.stop.load(std::memory_order_relaxed) || pos.is_draw(ss->ply)
+             || ss->ply >= MAX_PLY)
+-            return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate(pos) : value_draw(nodes);
++            return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate<G>(pos) : value_draw(nodes);
+ 
+         // Step 3. Mate distance pruning. Even if we mate at the next move our score
+         // would be at best mate_in(ss->ply + 1), but if alpha is already bigger because
+@@ -809,7 +1080,7 @@ Value Search::Worker::search(
+     ss->statScore       = 0;
+     (ss + 2)->cutoffCnt = 0;
+ 
+-    const auto correctionValue = correction_value(*this, pos, ss);
++    const auto correctionValue = correction_value<G>(*this, pos, ss);
+ 
+     // Step 4. Transposition table lookup
+     excludedMove                   = ss->excludedMove;
+@@ -835,7 +1106,7 @@ Value Search::Worker::search(
+         // Never assume anything about values stored in TT
+         unadjustedStaticEval = ttData.eval;
+         if (!is_valid(unadjustedStaticEval))
+-            unadjustedStaticEval = evaluate(pos);
++            unadjustedStaticEval = evaluate<G>(pos);
+ 
+         ss->staticEval = eval = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
+ 
+@@ -846,7 +1117,7 @@ Value Search::Worker::search(
+     }
+     else
+     {
+-        unadjustedStaticEval = evaluate(pos);
++        unadjustedStaticEval = evaluate<G>(pos);
+         ss->staticEval = eval = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
+ 
+         // Static evaluation is saved as it was before adjustment by correction history
+@@ -881,11 +1152,11 @@ Value Search::Worker::search(
+         {
+             // Bonus for a quiet ttMove that fails high
+             if (!ttCapture)
+-                update_quiet_histories(pos, ss, *this, ttData.move, std::min(112 * depth, 695));
++                update_quiet_histories<G>(pos, ss, *this, ttData.move, std::min(112 * depth, 695));
+ 
+             // Extra penalty for early quiet moves of the previous ply
+             if (prevSq != SQ_NONE && (ss - 1)->moveCount < 5 && !priorCapture)
+-                update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, -2210);
++                update_continuation_histories<G>(ss - 1, pos.piece_on(prevSq), prevSq, -2210);
+         }
+ 
+         // Partial workaround for the graph history interaction problem.
+@@ -933,7 +1204,7 @@ Value Search::Worker::search(
  
              // Force check of time on the next occasion
              if (is_mainthread())
@@ -952,7 +1206,7 @@ index b7e6329..91ec4ce 100644
  
              if (err != TB::ProbeState::FAIL)
              {
-@@ -979,7 +1218,7 @@ Value Search::Worker::search(
+@@ -979,7 +1250,7 @@ Value Search::Worker::search(
      if (((ss - 1)->currentMove).is_ok() && !(ss - 1)->inCheck && !priorCapture)
      {
          int evalDiff = std::clamp(-int((ss - 1)->staticEval + ss->staticEval), -189, 194) + 60;
@@ -961,7 +1215,16 @@ index b7e6329..91ec4ce 100644
          if (!ttHit && type_of(pos.piece_on(prevSq)) != PAWN
              && ((ss - 1)->currentMove).type_of() != PROMOTION)
              sharedHistory.pawn_entry(pos)[pos.piece_on(prevSq)][prevSq] << evalDiff * 13;
-@@ -1014,7 +1253,7 @@ Value Search::Worker::search(
+@@ -989,7 +1260,7 @@ Value Search::Worker::search(
+     // Step 8. Razoring
+     // If eval is really low, skip search entirely and return the qsearch value
+     if (!PvNode && eval < alpha - 482 * depth * depth)
+-        return qsearch<NonPV>(pos, ss, alpha, beta);
++        return qsearch<NonPV, G>(pos, ss, alpha, beta);
+ 
+     // Step 9. Futility pruning: child node
+     // The depth condition is important for mate finding. It should NOT be tuned.
+@@ -1014,10 +1285,10 @@ Value Search::Worker::search(
          assert((ss - 1)->currentMove != Move::null());
  
          // Null move dynamic reduction based on depth
@@ -969,8 +1232,21 @@ index b7e6329..91ec4ce 100644
 +        Depth R = (2688 + 128 * depth) / 384 + std::max((ss->staticEval - beta) / 256, 0);
          do_null_move(pos, st, ss);
  
-         Value nullValue = -search<NonPV>(pos, ss + 1, -beta, -beta + 1, depth - R, false);
-@@ -1048,7 +1287,7 @@ Value Search::Worker::search(
+-        Value nullValue = -search<NonPV>(pos, ss + 1, -beta, -beta + 1, depth - R, false);
++        Value nullValue = -search<NonPV, G>(pos, ss + 1, -beta, -beta + 1, depth - R, false);
+ 
+         undo_null_move(pos);
+ 
+@@ -1034,7 +1305,7 @@ Value Search::Worker::search(
+             // disabled until ply exceeds nmpMinPly.
+             nmpMinPly = ss->ply + 3 * (depth - R) / 4;
+ 
+-            Value v = search<NonPV>(pos, ss, beta - 1, beta, depth - R, false);
++            Value v = search<NonPV, G>(pos, ss, beta - 1, beta, depth - R, false);
+ 
+             nmpMinPly = 0;
+ 
+@@ -1048,7 +1319,7 @@ Value Search::Worker::search(
      // Step 11. Internal iterative reductions
      // At sufficient depth, reduce depth for PV/Cut nodes without a TTMove.
      // (*Scaler) Making IIR more aggressive scales poorly.
@@ -979,7 +1255,30 @@ index b7e6329..91ec4ce 100644
          depth--;
  
      // Step 12. ProbCut
-@@ -1111,6 +1350,22 @@ moves_loop:  // When in check, search starts here
+@@ -1062,7 +1333,7 @@ Value Search::Worker::search(
+         MovePicker mp(pos, ttData.move, probCutBeta - ss->staticEval, &captureHistory);
+         Depth      probCutDepth = depth - (improving ? 5 : 3);
+ 
+-        while ((move = mp.next_move()) != Move::none())
++        while ((move = mp.next_move<G>()) != Move::none())
+         {
+             assert(move.is_ok());
+ 
+@@ -1074,11 +1345,11 @@ Value Search::Worker::search(
+             do_move(pos, move, st, ss);
+ 
+             // Perform a preliminary qsearch to verify that the move holds
+-            value = -qsearch<NonPV>(pos, ss + 1, -probCutBeta, -probCutBeta + 1);
++            value = -qsearch<NonPV, G>(pos, ss + 1, -probCutBeta, -probCutBeta + 1);
+ 
+             // If the qsearch held, perform the regular search
+             if (value >= probCutBeta && probCutDepth > 0)
+-                value = -search<NonPV>(pos, ss + 1, -probCutBeta, -probCutBeta + 1, probCutDepth,
++                value = -search<NonPV, G>(pos, ss + 1, -probCutBeta, -probCutBeta + 1, probCutDepth,
+                                        !cutNode);
+ 
+             undo_move(pos, move);
+@@ -1111,13 +1382,29 @@ moves_loop:  // When in check, search starts here
      MovePicker mp(pos, ttData.move, depth, &mainHistory, &lowPlyHistory, &captureHistory, contHist,
                    &sharedHistory, ss->ply);
  
@@ -1002,7 +1301,24 @@ index b7e6329..91ec4ce 100644
      value = bestValue;
  
      int moveCount = 0;
-@@ -1166,7 +1421,7 @@ moves_loop:  // When in check, search starts here
+ 
+     // Step 14. Loop through all pseudo-legal moves until no moves remain
+     // or a beta cutoff occurs.
+-    while ((move = mp.next_move()) != Move::none())
++    while ((move = mp.next_move<G>()) != Move::none())
+     {
+         assert(move.is_ok());
+ 
+@@ -1154,7 +1441,7 @@ moves_loop:  // When in check, search starts here
+ 
+         int delta = beta - alpha;
+ 
+-        int r = reduction(improving, depth, moveCount, delta);
++        int r = reduction<G>(improving, depth, moveCount, delta);
+ 
+         // Increase reduction for ttPv nodes
+         // (*Scaler) Larger values scale well.
+@@ -1166,7 +1453,7 @@ moves_loop:  // When in check, search starts here
          if (!rootNode && pos.non_pawn_material(us) && !is_loss(bestValue))
          {
              // Skip quiet moves if movecount exceeds our threshold
@@ -1011,7 +1327,7 @@ index b7e6329..91ec4ce 100644
                  mp.skip_quiet_moves();
  
              // Reduced depth of the next LMR search
-@@ -1200,15 +1455,21 @@ moves_loop:  // When in check, search starts here
+@@ -1200,15 +1487,21 @@ moves_loop:  // When in check, search starts here
                  int history = (*contHist[0])[movedPiece][move.to_sq()]
                              + (*contHist[1])[movedPiece][move.to_sq()]
                              + sharedHistory.pawn_entry(pos)[movedPiece][move.to_sq()];
@@ -1035,7 +1351,7 @@ index b7e6329..91ec4ce 100644
  
                  Value futilityValue =
                    ss->staticEval + 119 * lmrDepth + 90 * (ss->staticEval > alpha) + 164;
-@@ -1245,10 +1506,10 @@ moves_loop:  // When in check, search starts here
+@@ -1245,13 +1538,13 @@ moves_loop:  // When in check, search starts here
          // and lower extension margins scale well.
          if (!rootNode && move == ttData.move && !excludedMove && depth >= 6 + ss->ttPv
              && is_valid(ttData.value) && !is_decisive(ttData.value) && (ttData.bound & BOUND_LOWER)
@@ -1047,8 +1363,21 @@ index b7e6329..91ec4ce 100644
 +            Depth singularDepth = newDepth * 512 / 1024;
  
              ss->excludedMove = move;
-             value = search<NonPV>(pos, ss, singularBeta - 1, singularBeta, singularDepth, cutNode);
-@@ -1299,7 +1560,7 @@ moves_loop:  // When in check, search starts here
+-            value = search<NonPV>(pos, ss, singularBeta - 1, singularBeta, singularDepth, cutNode);
++            value = search<NonPV, G>(pos, ss, singularBeta - 1, singularBeta, singularDepth, cutNode);
+             ss->excludedMove = Move::none();
+ 
+             if (value < singularBeta)
+@@ -1283,7 +1576,7 @@ moves_loop:  // When in check, search starts here
+                     const int bonus =
+                       std::clamp(int(value - ss->staticEval) * singularDepth * 177 / 1024,
+                                  -CORRECTION_HISTORY_LIMIT / 4, CORRECTION_HISTORY_LIMIT / 4);
+-                    update_correction_history(pos, ss, *this, bonus);
++                    update_correction_history<G>(pos, ss, *this, bonus);
+                 }
+ 
+                 return value;
+@@ -1299,7 +1592,7 @@ moves_loop:  // When in check, search starts here
              // If the ttMove is assumed to fail high over current beta or
              // if we are on a cutNode
              else if (ttData.value >= beta || cutNode)
@@ -1057,7 +1386,7 @@ index b7e6329..91ec4ce 100644
          }
  
          u64 nodeCount = rootNode ? u64(nodes) : 0;
-@@ -1319,6 +1580,9 @@ moves_loop:  // When in check, search starts here
+@@ -1319,6 +1612,9 @@ moves_loop:  // When in check, search starts here
  
          // Base reduction offset to compensate for other tweaks
          r += 697;
@@ -1067,7 +1396,7 @@ index b7e6329..91ec4ce 100644
  
          r -= moveCount * 65;
          r -= std::abs(correctionValue) / 26310;
-@@ -1344,15 +1608,22 @@ moves_loop:  // When in check, search starts here
+@@ -1344,15 +1640,22 @@ moves_loop:  // When in check, search starts here
                            + captureHistory[movedPiece][move.to_sq()][type_of(pos.captured_piece())];
          else
              ss->statScore =
@@ -1092,7 +1421,47 @@ index b7e6329..91ec4ce 100644
  
          // Scale up reductions for expected ALL nodes
          if (allNode)
-@@ -1447,8 +1718,8 @@ moves_loop:  // When in check, search starts here
+@@ -1369,7 +1672,7 @@ moves_loop:  // When in check, search starts here
+             Depth d = std::max(1, std::min(newDepth - r / 1024, newDepth + 2)) + PvNode;
+ 
+             ss->reduction = newDepth - d;
+-            value         = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, d, true);
++            value         = -search<NonPV, G>(pos, ss + 1, -(alpha + 1), -alpha, d, true);
+             ss->reduction = 0;
+ 
+             // Do a full-depth search when reduced LMR search fails high
+@@ -1384,10 +1687,10 @@ moves_loop:  // When in check, search starts here
+                 newDepth += doDeeperSearch - doShallowerSearch;
+ 
+                 if (newDepth > d)
+-                    value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, newDepth, !cutNode);
++                    value = -search<NonPV, G>(pos, ss + 1, -(alpha + 1), -alpha, newDepth, !cutNode);
+ 
+                 // Post LMR continuation history updates
+-                update_continuation_histories(ss, movedPiece, move.to_sq(), 1334);
++                update_continuation_histories<G>(ss, movedPiece, move.to_sq(), 1334);
+             }
+         }
+ 
+@@ -1399,7 +1702,7 @@ moves_loop:  // When in check, search starts here
+                 r += 1127;
+ 
+             // If expected reduction is high, we reduce search depth here
+-            value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha,
++            value = -search<NonPV, G>(pos, ss + 1, -(alpha + 1), -alpha,
+                                    newDepth - (r > 5234) - (r > 5487 && newDepth > 2), !cutNode);
+         }
+ 
+@@ -1419,7 +1722,7 @@ moves_loop:  // When in check, search starts here
+                     || ttData.depth > 1))
+                 newDepth = std::max(newDepth, 1);
+ 
+-            value = -search<PV>(pos, ss + 1, -beta, -alpha, newDepth, false);
++            value = -search<PV, G>(pos, ss + 1, -beta, -alpha, newDepth, false);
+         }
+ 
+         // Step 21. Undo move
+@@ -1447,8 +1750,8 @@ moves_loop:  // When in check, search starts here
              constexpr u64 Scale          = 32;
              constexpr u64 ChiNumerator   = 3;
              constexpr u64 ChiDenominator = 2;   // Chi = 3/2 = 1.5
@@ -1103,7 +1472,7 @@ index b7e6329..91ec4ce 100644
  
              u64 w     = std::clamp((Scale * N * ChiDenominator)
                                       / (N * ChiDenominator + ChiNumerator * E_prev),
-@@ -1532,8 +1803,8 @@ moves_loop:  // When in check, search starts here
+@@ -1532,8 +1835,8 @@ moves_loop:  // When in check, search starts here
                  }
  
                  // Reduce other moves if we have found at least one score improvement
@@ -1114,7 +1483,7 @@ index b7e6329..91ec4ce 100644
  
                  assert(depth > 0);
                  alpha = value;  // Update alpha! Always alpha < beta
-@@ -1549,6 +1820,12 @@ moves_loop:  // When in check, search starts here
+@@ -1549,6 +1852,12 @@ moves_loop:  // When in check, search starts here
              else
                  quietsSearched.push_back(move);
          }
@@ -1127,7 +1496,12 @@ index b7e6329..91ec4ce 100644
      }
  
      // Step 23. Check for mate and stalemate, otherwise update bestmove/countermove stats
-@@ -1573,6 +1850,9 @@ moves_loop:  // When in check, search starts here
+@@ -1569,10 +1878,13 @@ moves_loop:  // When in check, search starts here
+     // we update the stats of searched moves.
+     else if (bestMove)
+     {
+-        update_all_stats(pos, ss, *this, bestMove, prevSq, quietsSearched, capturesSearched, depth,
++        update_all_stats<G>(pos, ss, *this, bestMove, prevSq, quietsSearched, capturesSearched, depth,
                           ttData.move, PvNode);
          if (!PvNode)
              ttMoveHistory << (bestMove == ttData.move ? 918 : -747);
@@ -1137,8 +1511,12 @@ index b7e6329..91ec4ce 100644
      }
  
      // Bonus for prior quiet countermove that caused the fail low
-@@ -1594,7 +1874,7 @@ moves_loop:  // When in check, search starts here
-         update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq,
+@@ -1591,10 +1903,10 @@ moves_loop:  // When in check, search starts here
+         // multipliers larger than 900
+         const int scaledBonus = std::min(150 * depth - 85, 1337) * bonusScale;
+ 
+-        update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq,
++        update_continuation_histories<G>(ss - 1, pos.piece_on(prevSq), prevSq,
                                        scaledBonus * 263 / 16384);
  
 -        mainHistory[~us][((ss - 1)->currentMove).raw()] << scaledBonus * 215 / 32768;
@@ -1146,7 +1524,61 @@ index b7e6329..91ec4ce 100644
  
          if (type_of(pos.piece_on(prevSq)) != PAWN && ((ss - 1)->currentMove).type_of() != PROMOTION)
              sharedHistory.pawn_entry(pos)[pos.piece_on(prevSq)][prevSq] << scaledBonus * 324 / 8192;
-@@ -1768,6 +2048,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
+@@ -1634,7 +1946,7 @@ moves_loop:  // When in check, search starts here
+         auto bonus =
+           std::clamp(int(bestValue - ss->staticEval) * depth * (bestMove ? 12 : 18) / 128,
+                      -CORRECTION_HISTORY_LIMIT / 4, CORRECTION_HISTORY_LIMIT / 4);
+-        update_correction_history(pos, ss, *this, 1061 * bonus / 1024);
++        update_correction_history<G>(pos, ss, *this, 1061 * bonus / 1024);
+     }
+ 
+     // The search is now complete
+@@ -1649,7 +1961,7 @@ moves_loop:  // When in check, search starts here
+ // To fight this horizon effect, we implement this qsearch of tactical moves.
+ // See https://www.chessprogramming.org/Horizon_Effect
+ // and https://www.chessprogramming.org/Quiescence_Search
+-template<NodeType nodeType>
++template<NodeType nodeType, int G>
+ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
+ 
+     static_assert(nodeType != Root);
+@@ -1692,7 +2004,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
+ 
+     // Step 2. Check for an immediate draw or maximum ply reached
+     if (pos.is_draw(ss->ply) || ss->ply >= MAX_PLY)
+-        return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate(pos) : VALUE_DRAW;
++        return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate<G>(pos) : VALUE_DRAW;
+ 
+     assert(0 <= ss->ply && ss->ply < MAX_PLY);
+ 
+@@ -1716,7 +2028,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
+         bestValue = futilityBase = -VALUE_INFINITE;
+     else
+     {
+-        const auto correctionValue = correction_value(*this, pos, ss);
++        const auto correctionValue = correction_value<G>(*this, pos, ss);
+ 
+         if (ss->ttHit)
+         {
+@@ -1724,7 +2036,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
+             unadjustedStaticEval = ttData.eval;
+ 
+             if (!is_valid(unadjustedStaticEval))
+-                unadjustedStaticEval = evaluate(pos);
++                unadjustedStaticEval = evaluate<G>(pos);
+ 
+             ss->staticEval = bestValue =
+               to_corrected_static_eval(unadjustedStaticEval, correctionValue);
+@@ -1736,7 +2048,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
+         }
+         else
+         {
+-            unadjustedStaticEval = evaluate(pos);
++            unadjustedStaticEval = evaluate<G>(pos);
+             ss->staticEval       = bestValue =
+               to_corrected_static_eval(unadjustedStaticEval, correctionValue);
+         }
+@@ -1768,10 +2080,11 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
      // quiescence search: captures, or evasions only when in check.
      MovePicker mp(pos, ttData.move, DEPTH_QS, &mainHistory, &lowPlyHistory, &captureHistory,
                    contHist, &sharedHistory, ss->ply);
@@ -1154,16 +1586,99 @@ index b7e6329..91ec4ce 100644
  
      // Step 5. Loop through all pseudo-legal moves until no moves remain
      // or a beta cutoff occurs.
-@@ -2025,7 +2306,7 @@ void update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus) {
+-    while ((move = mp.next_move()) != Move::none())
++    while ((move = mp.next_move<G>()) != Move::none())
+     {
+         assert(move.is_ok());
+ 
+@@ -1823,7 +2136,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
+         // Step 7. Make and search the move
+         do_move(pos, move, st, givesCheck, ss);
+ 
+-        value = -qsearch<nodeType>(pos, ss + 1, -beta, -alpha);
++        value = -qsearch<nodeType, G>(pos, ss + 1, -beta, -alpha);
+         undo_move(pos, move);
+ 
+         assert(value > -VALUE_INFINITE && value < VALUE_INFINITE);
+@@ -1882,8 +2195,9 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
+     return bestValue;
+ }
+ 
++template<int G>
+ int Search::Worker::reduction(bool i, Depth d, int mn, int delta) const {
+-    int reductionScale = reductions[d] * reductions[mn];
++    int reductionScale = reductions[G][d] * reductions[G][mn];
+     return reductionScale - delta * 577 / rootDelta + !i * reductionScale * 197 / 512 + 982;
+ }
+ 
+@@ -1898,8 +2212,9 @@ TimePoint Search::Worker::elapsed() const {
+ 
+ // Evaluate the current position of the game tree, from the point of view of
+ // the side to move.
++template<int G>
+ Value Search::Worker::evaluate(const Position& pos) {
+-    return Eval::evaluate(network[numaAccessToken], pos, accumulatorStack, refreshTable,
++    return Eval::evaluate<G>(network[numaAccessToken], pos, accumulatorStack, refreshTable,
+                           optimism[pos.side_to_move()]);
+ }
+ 
+@@ -1954,6 +2269,7 @@ Value value_from_tt(Value v, int ply, int r50c) {
+ 
+ 
+ // Updates stats at the end of search() when a bestMove is found
++template<int G>
+ void update_all_stats(const Position& pos,
+                       Stack*          ss,
+                       Search::Worker& workerThread,
+@@ -1980,14 +2296,14 @@ void update_all_stats(const Position& pos,
+ 
+     if (!pos.capture_stage(bestMove))
+     {
+-        update_quiet_histories(pos, ss, workerThread, bestMove, bonus * 899 / 1024);
++        update_quiet_histories<G>(pos, ss, workerThread, bestMove, bonus * 899 / 1024);
+ 
+         // Decrease stats for all non-best quiet moves
+         int actualMalus = malus * 1159 / 1024;
+         for (Move move : quietsSearched)
+         {
+             actualMalus = actualMalus * 921 / 1024;
+-            update_quiet_histories(pos, ss, workerThread, move, -actualMalus);
++            update_quiet_histories<G>(pos, ss, workerThread, move, -actualMalus);
+         }
+     }
+     else
+@@ -2000,7 +2316,7 @@ void update_all_stats(const Position& pos,
+     // Extra penalty for a quiet early move that was not a TT move in
+     // previous ply when it gets refuted.
+     if (prevSq != SQ_NONE && ((ss - 1)->moveCount == 1 + (ss - 1)->ttHit) && !pos.captured_piece())
+-        update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, -malus * 713 / 1024);
++        update_continuation_histories<G>(ss - 1, pos.piece_on(prevSq), prevSq, -malus * 713 / 1024);
+ 
+     // Decrease stats for all non-best capture moves
+     for (Move move : capturesSearched)
+@@ -2014,6 +2330,7 @@ void update_all_stats(const Position& pos,
+ 
+ // Updates the continuation histories for the move pairs formed by
+ // the current move and the moves played in previous plies.
++template<int G>
+ void update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus) {
+     static constexpr std::array<ConthistBonus, 6> conthist_bonuses = {
+       {{1, 520}, {2, 390}, {3, 145}, {4, 251}, {5, 66}, {6, 209}}};
+@@ -2025,7 +2342,7 @@ void update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus) {
      for (const auto [i, weight] : conthist_bonuses)
      {
          // Only update the first 2 continuation histories if we are in check
 -        if (ss->inCheck && i > 2)
-+        if ((ORCA_TINY || ss->inCheck) && i > 2)
++        if (((ORCA_TINY && 0 < 8) || ss->inCheck) && i > 2)  // ply4
              break;
  
          if (((ss - i)->currentMove).is_ok())
-@@ -2046,10 +2327,10 @@ void update_quiet_histories(
+@@ -2042,16 +2359,17 @@ void update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus) {
+ 
+ // Updates move sorting heuristics
+ 
++template<int G>
+ void update_quiet_histories(
    const Position& pos, Stack* ss, Search::Worker& workerThread, Move move, int bonus) {
  
      Color us = pos.side_to_move();
@@ -1174,9 +1689,12 @@ index b7e6329..91ec4ce 100644
 -        workerThread.lowPlyHistory[ss->ply][move.raw()] << bonus * 712 / 1024;
 +        workerThread.lowPlyHistory[ss->ply][move.hist()] << bonus * 712 / 1024;
  
-     update_continuation_histories(ss, pos.moved_piece(move), move.to_sq(), bonus * 750 / 1024);
+-    update_continuation_histories(ss, pos.moved_piece(move), move.to_sq(), bonus * 750 / 1024);
++    update_continuation_histories<G>(ss, pos.moved_piece(move), move.to_sq(), bonus * 750 / 1024);
  
-@@ -2098,10 +2379,60 @@ Move Skill::pick_best(const RootMoves& rootMoves, usize multiPV) {
+     workerThread.sharedHistory.pawn_entry(pos)[pos.moved_piece(move)][move.to_sq()]
+       << bonus * (bonus > -4 ? 1104 : 459) / 1024;
+@@ -2098,10 +2416,70 @@ Move Skill::pick_best(const RootMoves& rootMoves, usize multiPV) {
      return best;
  }
  
@@ -1192,6 +1710,16 @@ index b7e6329..91ec4ce 100644
  // and to print debug info.
  void SearchManager::check_time(Search::Worker& worker) {
  
++    // Stock Orca: shift up when the tree has outgrown the constants in use. The size of the
++    // tree is a guess from our own part, because this runs at every node.
++    if (const int gear = worker.threads.gear.load(std::memory_order_relaxed);
++        gear + 1 < GEARS && worker.nodes * worker.threads.size() >= GEAR_NODES[gear])
++        worker.threads.gear.store(gear + 1, std::memory_order_relaxed);
++#ifdef ORCA_TUNE
++    if (Gears::shift(worker.nodes * worker.threads.size()))
++        worker.set_reductions();
++#endif
++
 +    // Stock Orca: a budget in CPU time. The thread's CPU clock is a slow system call,
 +    // so it is only asked once the wall clock says that the budget could be gone.
 +    if (const i64 budget = worker.limits.cpuTime)
@@ -1237,7 +1765,7 @@ index b7e6329..91ec4ce 100644
      if (--callsCnt > 0)
          return;
  
-@@ -2119,6 +2450,12 @@ void SearchManager::check_time(Search::Worker& worker) {
+@@ -2119,6 +2497,12 @@ void SearchManager::check_time(Search::Worker& worker) {
          dbg_print();
      }
  
@@ -1250,7 +1778,7 @@ index b7e6329..91ec4ce 100644
      // We should not stop pondering until told so by the GUI
      if (ponder)
          return;
-@@ -2337,7 +2674,7 @@ void SearchManager::output_pv(Search::Worker&           worker,
+@@ -2337,7 +2721,7 @@ void SearchManager::output_pv(Search::Worker&           worker,
          info.nps       = nodes * 1000 / time;
          info.tbHits    = tbHits;
          info.pv        = pv;
@@ -1260,7 +1788,7 @@ index b7e6329..91ec4ce 100644
          updates.onUpdateFull(info);
      }
 diff --git a/src/search.h b/src/search.h
-index 472e6eb..850b066 100644
+index 472e6eb..5cb6749 100644
 --- a/src/search.h
 +++ b/src/search.h
 @@ -35,6 +35,7 @@
@@ -1317,7 +1845,16 @@ index 472e6eb..850b066 100644
      std::atomic_bool          ponder;
  
      std::array<Value, 4> iterValue;
-@@ -347,6 +353,10 @@ class Worker {
+@@ -335,6 +341,8 @@ class Worker {
+     // Called at instantiation to initialize reductions tables.
+     // Reset histories, usually before a new game.
+     void clear();
++    template<int G = 0>
++    void set_reductions();
+ 
+     // Called when the program receives the UCI 'go' command.
+     // It searches from the root position and outputs the "bestmove".
+@@ -347,6 +355,10 @@ class Worker {
      // Public because they need to be updatable by the stats
      ButterflyHistory mainHistory;
      LowPlyHistory    lowPlyHistory;
@@ -1328,7 +1865,42 @@ index 472e6eb..850b066 100644
  
      CapturePieceToHistory           captureHistory;
      CorrectionHistory<Continuation> continuationCorrectionHistory;
-@@ -421,6 +431,7 @@ class Worker {
+@@ -366,14 +378,15 @@ class Worker {
+     void undo_null_move(Position& pos);
+ 
+     // This is the main search function, for both PV and non-PV nodes
+-    template<NodeType nodeType>
++    template<NodeType nodeType, int G>
+     Value
+     search(Position& pos, Stack* ss, Value alpha, Value beta, Depth depth, const bool cutNode);
+ 
+     // Quiescence search function, which is called by the main search
+-    template<NodeType nodeType>
++    template<NodeType nodeType, int G>
+     Value qsearch(Position& pos, Stack* ss, Value alpha, Value beta);
+ 
++    template<int G>
+     int reduction(bool i, Depth d, int mn, int delta) const;
+ 
+     // Pointer to the search manager, only allowed to be called by the main thread
+@@ -384,6 +397,7 @@ class Worker {
+ 
+     TimePoint elapsed() const;
+ 
++    template<int G>
+     Value evaluate(const Position&);
+ 
+     LimitsType limits;
+@@ -406,7 +420,7 @@ class Worker {
+     NumaReplicatedAccessToken numaAccessToken;
+ 
+     // Reductions lookup table initialized at startup
+-    std::array<int, MAX_MOVES> reductions;  // [depth or moveNumber]
++    std::array<std::array<int, MAX_MOVES>, GEARS> reductions;  // [gear][depth or moveNumber]
+ 
+     // The main thread has a SearchManager, the others have a NullSearchManager
+     std::unique_ptr<ISearchManager> manager;
+@@ -421,6 +435,7 @@ class Worker {
      // Used by NNUE
      Eval::NNUE::AccumulatorStack  accumulatorStack;
      Eval::NNUE::AccumulatorCaches refreshTable;
@@ -1337,7 +1909,7 @@ index 472e6eb..850b066 100644
      friend class Stockfish::ThreadPool;
      friend class SearchManager;
 diff --git a/src/thread.cpp b/src/thread.cpp
-index d767268..b2369c8 100644
+index d767268..ba94a8c 100644
 --- a/src/thread.cpp
 +++ b/src/thread.cpp
 @@ -274,6 +274,7 @@ void ThreadPool::clear() {
@@ -1348,7 +1920,12 @@ index d767268..b2369c8 100644
      main_manager()->bestPreviousScore  = VALUE_INFINITE;
      main_manager()->originalTimeAdjust = -1;
      main_manager()->tm.clear();
-@@ -306,7 +307,17 @@ void ThreadPool::start_thinking(const OptionsMap&  options,
+@@ -302,11 +303,22 @@ void ThreadPool::start_thinking(const OptionsMap&  options,
+     main_thread()->wait_for_search_finished();
+ 
+     main_manager()->stopOnPonderhit = stop = false;
++    gear                                   = 0;
+     main_manager()->ponder                 = limits.ponderMode;
  
      increaseDepth = true;
  
@@ -1366,7 +1943,7 @@ index d767268..b2369c8 100644
  
      for (const auto& uciMove : limits.searchmoves)
      {
-@@ -336,22 +347,32 @@ void ThreadPool::start_thinking(const OptionsMap&  options,
+@@ -336,22 +348,32 @@ void ThreadPool::start_thinking(const OptionsMap&  options,
      // shared since they are read-only.
      for (auto&& th : threads)
      {
@@ -1404,7 +1981,7 @@ index d767268..b2369c8 100644
  
  Thread* ThreadPool::get_best_thread() const {
 diff --git a/src/thread.h b/src/thread.h
-index 111659c..7ad5e24 100644
+index 111659c..9d2b0dd 100644
 --- a/src/thread.h
 +++ b/src/thread.h
 @@ -144,6 +144,10 @@ class ThreadPool {
@@ -1418,6 +1995,14 @@ index 111659c..7ad5e24 100644
      Thread*                get_best_thread() const;
      void                   start_searching();
      void                   wait_for_search_finished() const;
+@@ -155,6 +159,7 @@ class ThreadPool {
+     void ensure_network_replicated();
+ 
+     std::atomic_bool stop, increaseDepth;
++    std::atomic_int  gear = 0;  // Stock Orca: which copy of the search is in use
+ 
+     auto cbegin() const noexcept { return threads.cbegin(); }
+     auto begin() noexcept { return threads.begin(); }
 diff --git a/src/types.h b/src/types.h
 index f51bdb8..f852a0b 100644
 --- a/src/types.h
