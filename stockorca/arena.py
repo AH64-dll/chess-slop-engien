@@ -1,7 +1,7 @@
 """Tiny-budget match driver: persistent UCI processes, reversed-colour pairs.
 
-One worker owns two engines that alternate, so N workers use N cores. Each
-opening is played with both colours; the pair is the statistical unit.
+One worker owns two engines that alternate, so N workers use N cores, or N times
+--cores for engines with several threads. Each opening is played with both colours; the pair is the statistical unit.
 """
 import argparse, json, math, multiprocessing as mp, os, random, resource, subprocess, sys, time
 import chess
@@ -128,7 +128,7 @@ def openings(seed):
 
 
 def worker(k, a, seed, n, q):
-    os.sched_setaffinity(0, {k % os.cpu_count()})
+    os.sched_setaffinity(0, {(k * a.cores + i) % os.cpu_count() for i in range(a.cores)})
     ea = lambda s: dict(x.split("=", 1) for x in s) if s else {}
     A = Engine(a.a, ea(a.aenv), ea(a.aopt)); B = Engine(a.b, ea(a.benv), ea(a.bopt))
     c0 = A.cpu_ns(), B.cpu_ns()
@@ -166,6 +166,7 @@ def main():
     p.add_argument("--pairs", type=int, default=1000)
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--workers", type=int, default=4)
+    p.add_argument("--cores", type=int, default=1, help="cores per worker; as many as an engine has threads")
     p.add_argument("--tag", default="")
     p.add_argument("--save", help="append every game to this file as FEN;white's score;moves")
     p.add_argument("--win-cp", type=int, default=700, help="99999: play until mate")
