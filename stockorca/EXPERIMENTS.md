@@ -107,6 +107,10 @@ The confirmation on new openings, against Stockfish 19 at full strength, with CP
 - **Test the engine that you ship.** A test that the compiled engine plays exactly like the one
   that was tuned found five tuned values that never reached it, and a build step that was silently
   skipped. The matches would have shown neither.
+- **Faster printing broke several threads.** Taking C++ streams off C's meant that reading a command
+  flushed the output buffer while the search thread wrote to it. One answer in a thousand came twice, and
+  the engine then seemed to play one move behind. All tests used one thread; the first match with four
+  found it within a minute.
 - **Better offline prediction did not become Elo.** Four separate models predicted best
   moves or cutoffs better on held-out positions and lost games. Only matches count.
 - **Where the nodes go decides more than how the tree looks.** With a fixed budget the last,

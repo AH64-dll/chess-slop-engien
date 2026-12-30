@@ -46,7 +46,10 @@ that no earlier test had used; every one of them is in [results.jsonl](results.j
   At 25 ms per move it is +27.2 (+18.5 to +35.8) in 2,000 games. From 5,000 nodes on, Stock Orca uses
   1 to 4% more CPU time than Stockfish for the same nodes, which is worth a few Elo. The repository's
   conclusion about Stockfish 19 at normal thinking times stands.
-- **Several threads.** Only one thread was tuned and tested.
+- **Several threads.** Only one thread was tuned and tested. Up to commit e2290dc about one answer in
+  a thousand with several threads was printed twice or lost. That is fixed. It could not happen with one
+  thread and a small budget; in the longer matches it would have ended the match with an illegal move, and
+  none ended so. The fix changes no move (same benchmark signature), so the matches were not played again.
 - **Other computers.** All matches ran on one machine, a virtual Intel Xeon with AVX-512. Games with a
   budget of nodes are the same everywhere, but 4 ms is a larger budget on a faster processor: about
   4,200 Stockfish nodes there, and about 5,500 on this project's reference laptop, which is 31% faster in

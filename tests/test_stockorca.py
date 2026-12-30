@@ -1,6 +1,6 @@
 """Stock Orca: the match statistics, the parameter hooks and the engine itself.
 Engine tests need stockorca/build.sh to have run; the rest needs nothing."""
-import json, os, re, subprocess, sys, time
+import json, os, re, subprocess, sys, threading, time
 from pathlib import Path
 
 import chess
@@ -135,6 +135,23 @@ def test_budgets_hold_with_helper_threads(threads):
     assert min(go("nodes 2500")[0] for _ in range(7)) <= 2500 + 50 * threads
     assert go("cputime 20000")[1] < 1 and go("movetime 20")[1] < 1
     p.stdin.write("quit\n"); p.stdin.flush(); p.wait(10)
+
+
+@native
+def test_answers_appear_once_while_commands_arrive():
+    """Reading a command must not flush the output that a search thread is writing."""
+    p = subprocess.Popen([str(W / "orca")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    guard = threading.Timer(60, p.kill); guard.start()  # lost output would block readline
+    send = lambda t: (p.stdin.write(t + "\n"), p.stdin.flush())
+    send("setoption name Threads value 2\nposition startpos")
+    for i in range(6000):
+        send("go depth 1"); ready = best = 0
+        for _ in range(40): send("isready")
+        while ready < 40 or not best:
+            line = p.stdout.readline(); assert line, f"output was lost in search {i}"
+            ready += line.startswith("readyok"); best += line.startswith("bestmove")
+        assert (ready, best) == (40, 1), i
+    send("quit"); guard.cancel(); assert "bestmove" not in p.stdout.read()
 
 
 @native

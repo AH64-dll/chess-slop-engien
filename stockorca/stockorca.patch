@@ -2031,20 +2031,21 @@ index f51bdb8..f852a0b 100644
          assert(is_ok());
          return Square((data >> 6) & 0x3F);
 diff --git a/src/uci.cpp b/src/uci.cpp
-index 5dd2d03..87c959e 100644
+index 5dd2d03..f639044 100644
 --- a/src/uci.cpp
 +++ b/src/uci.cpp
-@@ -93,7 +93,9 @@ void UCIEngine::init_search_update_listeners() {
+@@ -93,7 +93,10 @@ void UCIEngine::init_search_update_listeners() {
  
  void UCIEngine::loop() {
      set_console_utf8();
 +    std::ios::sync_with_stdio(false);  // Stock Orca: read lines, not characters
++    std::cin.tie(nullptr);  // or reading flushes std::cout while a search thread writes to it
      std::string token, cmd;
 +    bool        announce = true;
  
      for (int i = 1; i < cli.argc; ++i)
          cmd += std::string(cli.argv[i]) + " ";
-@@ -110,6 +112,9 @@ void UCIEngine::loop() {
+@@ -110,6 +113,9 @@ void UCIEngine::loop() {
          token.clear();  // Avoid a stale if getline() returns nothing or a blank line
          is >> token;
  
@@ -2054,7 +2055,7 @@ index 5dd2d03..87c959e 100644
          if (token == "quit" || token == "stop")
              engine.stop();
  
-@@ -129,13 +134,19 @@ void UCIEngine::loop() {
+@@ -129,13 +135,19 @@ void UCIEngine::loop() {
          }
  
          else if (token == "setoption")
@@ -2077,7 +2078,7 @@ index 5dd2d03..87c959e 100644
          }
          else if (token == "position")
              position(is);
-@@ -193,6 +204,7 @@ Search::LimitsType UCIEngine::parse_limits(std::istream& is) {
+@@ -193,6 +205,7 @@ Search::LimitsType UCIEngine::parse_limits(std::istream& is) {
      std::string        token;
  
      limits.startTime = now();  // The search starts as early as possible
@@ -2085,7 +2086,7 @@ index 5dd2d03..87c959e 100644
  
      while (is >> token)
      {
-@@ -219,6 +231,8 @@ Search::LimitsType UCIEngine::parse_limits(std::istream& is) {
+@@ -219,6 +232,8 @@ Search::LimitsType UCIEngine::parse_limits(std::istream& is) {
              is >> limits.nodes;
          else if (token == "movetime")
              is >> limits.movetime;
@@ -2094,7 +2095,7 @@ index 5dd2d03..87c959e 100644
          else if (token == "mate")
              is >> limits.mate;
          else if (token == "perft")
-@@ -496,10 +510,25 @@ u64 UCIEngine::perft(const Search::LimitsType& limits) {
+@@ -496,10 +511,25 @@ u64 UCIEngine::perft(const Search::LimitsType& limits) {
  }
  
  void UCIEngine::position(std::istringstream& is) {
@@ -2123,7 +2124,7 @@ index 5dd2d03..87c959e 100644
      is >> token;
  
      if (token == "startpos")
-@@ -525,6 +554,7 @@ void UCIEngine::position(std::istringstream& is) {
+@@ -525,6 +555,7 @@ void UCIEngine::position(std::istringstream& is) {
      {
          terminate_on_critical_error(err->what());
      }
@@ -2131,7 +2132,7 @@ index 5dd2d03..87c959e 100644
  }
  
  namespace {
-@@ -640,8 +670,10 @@ std::string UCIEngine::to_lower(std::string str) {
+@@ -640,8 +671,10 @@ std::string UCIEngine::to_lower(std::string str) {
  Move UCIEngine::to_move(const Position& pos, std::string str) {
      str = to_lower(str);
  
@@ -2143,7 +2144,7 @@ index 5dd2d03..87c959e 100644
              return m;
  
      return Move::none();
-@@ -652,28 +684,31 @@ void UCIEngine::on_update_no_moves(const Engine::InfoShort& info) {
+@@ -652,28 +685,31 @@ void UCIEngine::on_update_no_moves(const Engine::InfoShort& info) {
  }
  
  void UCIEngine::on_update_full(const Engine::InfoFull& info, bool showWDL) {

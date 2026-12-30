@@ -23,7 +23,7 @@ Load the workspace skill before making plans or writing code:
   with half the CPU time. Not shown: energy in Joules (run `stockorca/energy.py` on the reference
   laptop), several threads, or any advantage at normal thinking times. Everything that was
   tried is in [`stockorca/EXPERIMENTS.md`](stockorca/EXPERIMENTS.md).
-- **Test suite:** `175 passed` (plus 34 in `tests/test_stockorca.py` after `stockorca/build.sh`) via:
+- **Test suite:** `175 passed` (plus 35 in `tests/test_stockorca.py` after `stockorca/build.sh`) via:
   ```sh
   taskset -c 1-5 env OPENBLAS_NUM_THREADS=1 .venv/bin/python -m pytest -q --tb=short
   ```
