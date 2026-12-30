@@ -49,6 +49,9 @@ print(json.dumps(dict(test="machine", cpu=re.search(r"model name\s*: (.*)", open
     governor=r("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"), profile=r("/sys/firmware/acpi/platform_profile"), match_cpus=sys.argv[1], commit=sys.argv[2])))
 P
 # How much the engine may save at 4 ms depends on how fast the machine is; no result plays a part
+if [ -f "$out" ] && ! have test speed && grep -q 'half-4ms"' "$out"; then  # from before this rule: only that part is done again
+    cp "$out" "$out.old"; grep -v 'half-4ms"' "$out.old" >"$out" || true
+fi
 have test speed || "$py" energy.py --speed "$cpus" >>"$out"
 save=$(sed -n 's/.*"test": "speed".*"SaveEnergy": \([0-9]*\).*/\1/p' "$out"); echo "Energy-saving mode at 4 ms uses SaveEnergy $save"
 echo "== Energy, about 15 minutes"
