@@ -47,10 +47,10 @@ many were run, so the best ones are flattered. The claims in the
 | Smaller hash table, fetching network rows earlier, interleaving rows, vector index lookup | slower or no gain | the network code is already limited by plain arithmetic |
 | First attempt at tuning all constants | -67.8 and -96.4 | two blends were tuned apart, see below |
 
-## In progress: gears for longer searches
+## Gears for longer searches
 
-The tuned constants lose their value as the tree grows: +148 Elo at 2,500 nodes, +20 at 25,000,
-none at 100,000. So the search now exists in four compiled copies. It starts with the constants of
+With one set of constants (commit c0d0462) the lead over Stockfish 19 was +148 Elo at 2,500 nodes,
++20 at 25,000 and none at 100,000. So the search now exists in four compiled copies. It starts with the constants of
 `tuned.json` and goes a third of the way back to Stockfish's at 5,400 nodes, two thirds at 25,000
 and all the way at 116,000, in the middle of an iteration if need be. The later copies leave out
 the move-guessing head, and the last two use the continuation histories that small trees skip.
@@ -58,8 +58,7 @@ The size of the tree does not depend on knowing the time limit. When all copies 
 constants, the engine gives Stockfish's signature.
 
 Development matches of a prototype against Stockfish 19. It moved the constants over in 16 steps
-between 2,500 and 250,000 nodes. These are not confirmed on fresh openings, and the results in
-`README.md` belong to commit c0d0462, which has one set of constants.
+between 2,500 and 250,000 nodes.
 
 | Per move | Games | No change of constants | Gradual change | The same, keeping the head |
 |---|---:|---:|---:|---:|
@@ -88,7 +87,16 @@ Stockfish 19 at 100 and 400 ms; a lead is not shown, and a deficit of 8 or 9 Elo
 After these matches the first copy was tuned for another 20,000 game pairs at 4 to 5.5 ms of CPU
 time per move. `tuned.json` holds the result. Against the constants before that, 3,000 games each:
 +11 (+3 to +19) at 5 ms, +7 (−1 to +16) at 2,500 nodes, −4 (−13 to +4) at 2,500 nodes with
-`SaveEnergy` 85. [confirm.sh](confirm.sh) now holds the matches that will confirm this engine.
+`SaveEnergy` 85.
+
+The confirmation on new openings, against Stockfish 19 at full strength, with CPU time:
+
+| Nodes per move | One set of constants (c0d0462) | Tuned further, with gears |
+|---|---:|---:|
+| 5,000 | +86.3 (+75.4 to +97.5), 0.97× | +108.7 (+98.1 to +119.5), 1.02× |
+| 10,000 | +58.8 (+49.4 to +68.2), 1.00× | +71.0 (+61.1 to +81.0), 1.04× |
+| 25,000 | +20.0 (+10.3 to +29.7), 1.01× | +31.0 (+22.5 to +39.5), 1.01× |
+| 100,000 | -8.3 (-20.3 to +3.7), 1.03× | +16.6 (+7.2 to +26.2), 1.04× |
 
 ## Lessons
 

@@ -18,9 +18,9 @@ HERE = os.path.dirname(os.path.abspath(__file__)); W = os.path.join(HERE, "..", 
 from arena import Engine
 from power_bench import PowerMonitor
 
-TESTS = {  # limit, SaveEnergy, the most energy allowed: the matches of confirm.sh
+TESTS = {  # limit, SaveEnergy, the most energy allowed: as in the README's table
     "strength-2500n": ("go nodes 2500", 0, 1.0), "strength-4ms": ("go movetime 4", 10, 1.0),
-    "half-2500n": ("go nodes 2500", 85, .5), "half-4ms": ("go movetime 4", 78, .5)}
+    "half-2500n": ("go nodes 2500", 90, .5), "half-4ms": ("go movetime 4", 81, .5)}
 
 
 def games(n):

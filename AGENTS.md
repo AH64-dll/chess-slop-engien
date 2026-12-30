@@ -19,11 +19,11 @@ Load the workspace skill before making plans or writing code:
 - **Status:** Reached **Outcome 1 (Empirically Proven Roadblock)** across 9
   implemented architectures/audits and 800+ controlled games.
 - **Exception at very small budgets:** [Stock Orca](stockorca/README.md) beats Stockfish 19
-  by +148.4 (+142.9 to +154.1) Elo at 2,500 nodes per move and +105.1 (+100.1 to +110.2) at 4 ms, and still leads
+  by +170.6 (+165.0 to +176.3) Elo at 2,500 nodes per move and +132.3 (+127.1 to +137.5) at 4 ms, and still leads
   with half the CPU time. Not shown: energy in Joules (run `stockorca/energy.py` on the reference
   laptop), several threads, or any advantage at normal thinking times. Everything that was
   tried is in [`stockorca/EXPERIMENTS.md`](stockorca/EXPERIMENTS.md).
-- **Test suite:** `175 passed` (plus 30 in `tests/test_stockorca.py` after `stockorca/build.sh`) via:
+- **Test suite:** `175 passed` (plus 34 in `tests/test_stockorca.py` after `stockorca/build.sh`) via:
   ```sh
   taskset -c 1-5 env OPENBLAS_NUM_THREADS=1 .venv/bin/python -m pytest -q --tb=short
   ```
