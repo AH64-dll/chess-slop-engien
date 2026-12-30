@@ -58,7 +58,7 @@ for t in strength-2500n strength-4ms half-2500n half-4ms; do
 done
 m() { # tag, seed, SaveEnergy
     have tag "$1" || "$py" arena.py "$W/orca" "$W/orca-base" --aenv ORCA_PRIOR="$W/prior.bin" ORCA_POLICY="$W/policy.bin" --aopt SaveEnergy="$3" \
-        --tag "$1" --seed "$2" --pairs $pairs --workers "$n" --cpus "$cpus" --limit "go movetime 4" >>"$out"
+        --tag "$1" --seed "$2${quick:+0}" --pairs $pairs --workers "$n" --cpus "$cpus" --limit "go movetime 4" >>"$out"
 }
 echo "== Two matches of 10,000 games at 4 ms per move, about 20 minutes each"
 m laptop-strength-4ms 9136 10
