@@ -109,6 +109,26 @@ Both are below the results with one thread (+132.3 and +27.2). Two likely reason
 separately: more threads search more nodes in the same time, and the lead shrinks with nodes; and the
 search without a thread hand-off works only with one thread. Nothing was tuned for several threads.
 
+## Energy-saving mode at longer times
+
+A setting of `SaveEnergy` means less CPU time, relative to Stockfish 19, the larger the budget is. So the
+setting confirmed at 4 ms is too thrifty on a faster machine, where 4 ms is a larger budget:
+
+| Per move | `SaveEnergy` | Games | Elo against Stockfish 19 | CPU time |
+|---|---:|---:|---:|---:|
+| 5 ms | 81 | 4,000 | -15.3 (-22.5 to -8.1) | 0.430× |
+| 5 ms | 77 | 4,000 | +13.3 (+5.9 to +20.7) | 0.460× |
+| 5 ms | 75 | 4,000 | +6.4 (-1.0 to +13.9) | 0.467× |
+| 6 ms | 81 | 4,000 | -28.5 (-35.6 to -21.4) | 0.406× |
+| 6 ms | 74 | 4,000 | -10.6 (-17.6 to -3.6) | 0.448× |
+| 6 ms | 71 | 4,000 | -4.3 (-11.6 to +2.9) | 0.471× |
+| 5 ms, rule fixed before | 74 | 10,000 | **+14.4 (+9.7 to +19.1)** | 0.479× |
+| 6 ms, rule fixed before | 68 | 10,000 | **+7.4 (+2.9 to +12.0)** | 0.495× |
+
+The rule is `half_setting()` in `energy.py`: 80 where Stockfish gets 4,500 nodes in 4 ms, and one less for
+every 190 nodes more. The lead at half the CPU time shrinks with the budget, so on a machine much faster
+than 6 ms stands for, the target will be missed at 4 ms. At 2,500 nodes speed plays no part.
+
 ## Lessons
 
 - **The first tuning run walked the wrong way.** Two pairs of blend weights have to add up

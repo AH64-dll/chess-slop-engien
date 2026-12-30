@@ -17,6 +17,13 @@ few milliseconds, per move on one thread.
 \* Added after the other matches, because 0.499× leaves no margin below one half. Going on to
 84 at 4 ms uses up the lead: +0.3 (-4.4 to +5.0) for 0.441× the CPU time.
 
+**On a faster machine** energy-saving mode needs a lower setting at 4 ms, because a longer search saves
+more and loses more at the same one: 81 scores -15.3 (-22.5 to -8.1) at 5 ms and -28.5 (-35.6 to -21.4)
+at 6 ms. `energy.py` and `laptop.sh` therefore choose it by the number of nodes that Stockfish gets in
+4 ms. The rule was fixed first and then tested on new openings, 10,000 games each
+([confirm-half.sh](confirm-half.sh)): **+14.4 (+9.7 to +19.1)** at 5 ms with setting 74 for 0.479× the
+CPU time, and **+7.4 (+2.9 to +12.0)** at 6 ms with setting 68 for 0.495×.
+
 Both engines get the same limit. Stock Orca uses less CPU time because it costs less per node
 and, with `SaveEnergy`, stops early when a move is settled.
 
@@ -125,7 +132,7 @@ then sets how readily a settled search stops early:
 |---:|---|
 | 0 (default) | always spends the whole budget |
 | 10 | at 4 ms per move, 13% less CPU time than 0; the loss was too small to measure (7 ± 17 Elo) |
-| about 80 | half of Stockfish 19's CPU time and still ahead of it (the matches above: 85 to 90 for nodes, 78 to 81 for time) |
+| about 80 | half of Stockfish 19's CPU time and still ahead of it: 85 to 90 for 2,500 nodes, 78 to 81 at 4 ms, 74 at 5 ms, 68 at 6 ms |
 | 100 | the setting it was tuned at. In the previous version: about 40% of the CPU time, level with Stockfish 19 at 2,500 nodes, behind it at 4 ms |
 
 It does nothing under a normal clock (`wtime`), where Stockfish's own time management
