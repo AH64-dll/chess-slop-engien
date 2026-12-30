@@ -164,3 +164,21 @@ def test_same_moves_whether_or_not_the_game_is_resent():
         e.new(); e.send("position startpos moves " + " ".join(moves[:k - 1])); a = e.go("position startpos moves " + " ".join(moves[:k]), "go nodes 2500")
         e.new(); b = e.go("position startpos moves " + " ".join(moves[:k]), "go nodes 2500"); e.quit()
         assert a == b
+
+
+def test_benchmark_page_matches_the_raw_results():
+    """Every row that names a match shows that match's numbers."""
+    raw = {d["tag"]: d for d in map(json.loads, open(HERE / "results.jsonl"))}
+    whole = lambda x: abs(x - round(x)) < 1e-9
+    rows = 0
+    for line in open(HERE / "BENCHMARKS.md"):
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        m = re.fullmatch(r"`([\w-]+)`", cells[-1])
+        if not m: continue
+        d = raw[m[1]]; elo, points, cpu, games = cells[-5:-1]; rows += 1
+        shown = [float(x) for x in re.findall(r"[+-]?\d+(?:\.\d+)?", elo.replace("\u2212", "-"))]
+        for x, key in zip(shown, ("elo", "lo", "hi"), strict=True):
+            assert abs(x - d[key]) <= (.5001 if whole(x) else .0501), (m[1], key)
+        assert abs(int(points) - 100 * d["score"]) <= .5001 and int(games.replace(",", "")) == d["games"], m[1]
+        assert abs(float(cpu[:-1]) - d["move_cpu_ratio"]) <= .00501, m[1]
+    assert rows >= 19

@@ -8,7 +8,24 @@ A reproducible scientific investigation attempting to beat **Stockfish 19** (`+1
 
 **Outcome:** Empirically proven roadblock for both CPU-only Stockfish wrappers/caches/schedulers and bolt-on consumer-GPU Transformer hybrids (Lc0 `BT3-768x15x24h` on RTX 4050) against Stockfish 19 — while demonstrating real shallow-search synergy and a **+109 Elo** gain for uncertainty-gated hybrid search (`TVTS`) over pure BT3 MCTS at lower wattage.
 
-**The exception: [Stock Orca](stockorca/README.md)**, a Stockfish 19 derivative for very small budgets, meets both targets there in CPU time; energy itself has not been measured. Against Stockfish 19 it scores +170.6 (+165.0 to +176.3) Elo at 2,500 nodes per move and +132.3 (+127.1 to +137.5) at 4 ms per move, for no more CPU time; or half the CPU time and still +50.8 (+45.8 to +56.0) and +42.9 (+38.1 to +47.7) (95% CI, 10,000 games each). This was tested on one thread of one machine. The lead shrinks to +16.6 (+7.2 to +26.2) at 100,000 nodes per move, for 4% more CPU time, and nothing beyond that is confirmed.
+## Stock Orca: stronger than Stockfish 19 at very short thinking times
+
+The exception is **[Stock Orca](stockorca/README.md)**, a chess engine built on Stockfish 19 for a few milliseconds per move. Against Stockfish 19, both on one thread, 10,000 games per row:
+
+| Mode | Budget per move | Elo (95% range) | CPU time against Stockfish 19 |
+|---|---|---:|---:|
+| Full strength | 2,500 positions | **+171** (+165 to +176) | 0.97× |
+| Full strength | 4 ms | **+132** (+127 to +138) | 0.89× |
+| Saving energy | 2,500 positions | **+51** (+46 to +56) | 0.487× |
+| Saving energy | 4 ms | **+43** (+38 to +48) | 0.499× |
+
+- **[How the engine is built](stockorca/STRUCTURE.md)**: its parts, with drawings
+- **[Benchmarks](stockorca/BENCHMARKS.md)**: all results, how they were measured, and what they do not show
+- **[Experiments](stockorca/EXPERIMENTS.md)**: what was tried, including what failed
+
+Both targets are met there in CPU time; real energy has not been measured yet. The lead shrinks to +17 (+7 to +26) at 100,000 positions per move, about 0.1 seconds, and normal games were not tested.
+
+## Where to read on
 
 - **For AI agents continuing this research:** [Agent Handoff (`AGENTS.md`)](AGENTS.md) · [Research Skill (`SKILL.md`)](.agents/skills/chess-engine-research/SKILL.md) · [Experiments Ledger](.agents/skills/chess-engine-research/references/experiments-ledger.md) · [Gotchas & Methodology](.agents/skills/chess-engine-research/references/gotchas-and-methodology.md)
 - **Full scientific write-up:** [Complete experimental results & roadblock assessment (`RESULTS.md`)](RESULTS.md)

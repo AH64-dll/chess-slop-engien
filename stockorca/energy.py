@@ -5,7 +5,7 @@ as fast as they can, in alternating blocks: A B B A ... Power is read by power_b
 repository's root, for the whole AMD APU plus an NVIDIA GPU if there is one, so idle power
 counts too. Needs build.sh. Takes about 15 minutes; keep the machine quiet and plugged in.
 
-The strength in the README carries over to other machines for the node budgets only: those
+The strength in BENCHMARKS.md carries over to other machines for the node budgets only: those
 games are the same everywhere. 4 ms is a larger budget on a faster processor, and the lead
 shrinks as the budget grows. "nodes per move" tells how large it is here; it was about 4,200
 where the matches were played.
@@ -18,7 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); W = os.path.join(HERE, "..", 
 from arena import Engine
 from power_bench import PowerMonitor
 
-TESTS = {  # limit, SaveEnergy, the most energy allowed: as in the README's table
+TESTS = {  # limit, SaveEnergy, the most energy allowed: as in BENCHMARKS.md
     "strength-2500n": ("go nodes 2500", 0, 1.0), "strength-4ms": ("go movetime 4", 10, 1.0),
     "half-2500n": ("go nodes 2500", 90, .5), "half-4ms": ("go movetime 4", None, .5)}  # None: depends on the speed, see half_setting
 

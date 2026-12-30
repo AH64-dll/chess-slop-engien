@@ -5,8 +5,8 @@ the gain of the version with the change, with a 95% interval, in self-play unles
 "SF19" is named. Unless a row says otherwise, both sides had the same CPU time per move
 (2.5 ms) and the matches had 2,000 to 3,000 games. Raw summaries of all matches are in
 [evidence/development.jsonl](evidence/development.jsonl). These are development tests:
-many were run, so the best ones are flattered. The claims in the
-[README](README.md) come from separate matches on new seeds.
+many were run, so the best ones are flattered. The claims in
+[BENCHMARKS.md](BENCHMARKS.md) come from separate matches on new seeds.
 
 ## What worked
 
