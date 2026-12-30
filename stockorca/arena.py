@@ -128,7 +128,8 @@ def openings(seed):
 
 
 def worker(k, a, seed, n, q):
-    os.sched_setaffinity(0, {(k * a.cores + i) % os.cpu_count() for i in range(a.cores)})
+    cpus = [int(c) for c in a.cpus.split(",")] if a.cpus else range(os.cpu_count())
+    os.sched_setaffinity(0, {cpus[(k * a.cores + i) % len(cpus)] for i in range(a.cores)})
     ea = lambda s: dict(x.split("=", 1) for x in s) if s else {}
     A = Engine(a.a, ea(a.aenv), ea(a.aopt)); B = Engine(a.b, ea(a.benv), ea(a.bopt))
     c0 = A.cpu_ns(), B.cpu_ns()
@@ -167,6 +168,7 @@ def main():
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--cores", type=int, default=1, help="cores per worker; as many as an engine has threads")
+    p.add_argument("--cpus", help="CPUs to use, such as 1,2,3 (default: all, from 0)")
     p.add_argument("--tag", default="")
     p.add_argument("--save", help="append every game to this file as FEN;white's score;moves")
     p.add_argument("--win-cp", type=int, default=700, help="99999: play until mate")

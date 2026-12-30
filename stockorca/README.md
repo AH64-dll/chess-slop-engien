@@ -31,7 +31,7 @@ that no earlier test had used; every one of them is in [results.jsonl](results.j
 **What this does not show:**
 
 - **Energy.** There was no power meter, so "half the energy" is half the CPU time. To
-  measure it, run [energy.py](energy.py) on a machine with a power sensor.
+  measure it, run [laptop.sh](laptop.sh) on a machine with a power sensor.
 - **Normal thinking times.** The lead shrinks as the budget grows, and nothing above 100,000 nodes is confirmed:
 
   | Nodes per move | Games | Elo (95% CI), full strength | Previous version |
@@ -58,7 +58,7 @@ that no earlier test had used; every one of them is in [results.jsonl](results.j
   4,200 Stockfish nodes there, and about 5,500 on this project's reference laptop, which is 31% faster in
   Stockfish's benchmark. Such larger budgets were played here too: +116.4 (+108.3 to +124.6) at 5 ms and
   +115.0 (+107.1 to +123.0) at 6 ms, 4,000 games each, so a lead above +100 at 4 ms is likely on the
-  laptop too. It has not been played there.
+  laptop too. It has not been played there; [laptop.sh](laptop.sh) does that and measures the energy.
 
 **Checks.** What else could explain the result?
 
@@ -141,6 +141,8 @@ applies. Run through the launcher: without the tables that it loads, the engine 
 stockorca/confirm.sh out.jsonl                     # all matches above, four to five hours on 4 cores
 python3 -m pytest -q tests/test_stockorca.py       # the engine's own tests
 python3 stockorca/energy.py                        # joules per move, on a machine with a power sensor
+stockorca/laptop.sh                                # on a new machine: sets up everything, measures the energy,
+                                                   # plays the 4 ms matches, says which targets are met; an hour
 ```
 
 Each opening is played with both colours, and the pair is the statistical unit. Games are
