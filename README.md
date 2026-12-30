@@ -8,7 +8,24 @@ A reproducible scientific investigation attempting to beat **Stockfish 19** (`+1
 
 **Outcome:** Empirically proven roadblock for both CPU-only Stockfish wrappers/caches/schedulers and bolt-on consumer-GPU Transformer hybrids (Lc0 `BT3-768x15x24h` on RTX 4050) against Stockfish 19 — while demonstrating real shallow-search synergy and a **+109 Elo** gain for uncertainty-gated hybrid search (`TVTS`) over pure BT3 MCTS at lower wattage.
 
-**New: [Stock Orca](stockorca/README.md)**, a Stockfish 19 derivative for very small budgets: +19.7 Elo (95% CI +11.2 to +28.1, 4,000 games) at 2,500 nodes per move. Equal-time results are still inconclusive.
+## Stock Orca: stronger than Stockfish 19 at very short thinking times
+
+The exception is **[Stock Orca](stockorca/README.md)**, a chess engine built on Stockfish 19 for a few milliseconds per move. Against Stockfish 19, both on one thread, 10,000 games per row:
+
+| Mode | Budget per move | Elo (95% range) | CPU time against Stockfish 19 |
+|---|---|---:|---:|
+| Full strength | 2,500 positions | **+171** (+165 to +176) | 0.97× |
+| Full strength | 4 ms | **+132** (+127 to +138) | 0.89× |
+| Saving energy | 2,500 positions | **+51** (+46 to +56) | 0.487× |
+| Saving energy | 4 ms | **+43** (+38 to +48) | 0.499× |
+
+- **[How the engine is built](stockorca/STRUCTURE.md)**: its parts, with drawings
+- **[Benchmarks](stockorca/BENCHMARKS.md)**: all results, how they were measured, and what they do not show
+- **[Experiments](stockorca/EXPERIMENTS.md)**: what was tried, including what failed
+
+Both targets are met there in CPU time; real energy has not been measured yet. The lead shrinks to +17 (+7 to +26) at 100,000 positions per move, about 0.1 seconds, and normal games were not tested.
+
+## Where to read on
 
 - **For AI agents continuing this research:** [Agent Handoff (`AGENTS.md`)](AGENTS.md) · [Research Skill (`SKILL.md`)](.agents/skills/chess-engine-research/SKILL.md) · [Experiments Ledger](.agents/skills/chess-engine-research/references/experiments-ledger.md) · [Gotchas & Methodology](.agents/skills/chess-engine-research/references/gotchas-and-methodology.md)
 - **Full scientific write-up:** [Complete experimental results & roadblock assessment (`RESULTS.md`)](RESULTS.md)
