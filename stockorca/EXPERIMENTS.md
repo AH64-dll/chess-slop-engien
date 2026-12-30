@@ -98,6 +98,17 @@ The confirmation on new openings, against Stockfish 19 at full strength, with CP
 | 25,000 | +20.0 (+10.3 to +29.7), 1.01× | +31.0 (+22.5 to +39.5), 1.01× |
 | 100,000 | -8.3 (-20.3 to +3.7), 1.03× | +16.6 (+7.2 to +26.2), 1.04× |
 
+With four threads each, one game at a time on four cores, after the thread bug below was fixed:
+
+| Per move | Games | Elo against Stockfish 19 | CPU time |
+|---|---:|---:|---:|
+| 4 ms | 2,000 | +62.7 (+52.9 to +72.6) | 0.97× |
+| 25 ms | 1,200 | +10.1 (-0.3 to +20.6) | 1.01× |
+
+Both are below the results with one thread (+132.3 and +27.2). Two likely reasons, not tested
+separately: more threads search more nodes in the same time, and the lead shrinks with nodes; and the
+search without a thread hand-off works only with one thread. Nothing was tuned for several threads.
+
 ## Lessons
 
 - **The first tuning run walked the wrong way.** Two pairs of blend weights have to add up
