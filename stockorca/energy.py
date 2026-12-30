@@ -12,7 +12,7 @@ where the matches were played.
 
 Without a power sensor it reports CPU time, which is NOT energy, and gives no verdict.
 """
-import argparse, itertools, json, math, os, shutil, statistics as st, sys, time
+import argparse, itertools, json, math, multiprocessing as mp, os, shutil, statistics as st, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__)); W = os.path.join(HERE, "..", ".work"); sys.path[:0] = [HERE, os.path.dirname(HERE)]
 from arena import Engine
@@ -20,7 +20,7 @@ from power_bench import PowerMonitor
 
 TESTS = {  # limit, SaveEnergy, the most energy allowed: as in the README's table
     "strength-2500n": ("go nodes 2500", 0, 1.0), "strength-4ms": ("go movetime 4", 10, 1.0),
-    "half-2500n": ("go nodes 2500", 90, .5), "half-4ms": ("go movetime 4", 81, .5)}
+    "half-2500n": ("go nodes 2500", 90, .5), "half-4ms": ("go movetime 4", None, .5)}  # None: depends on the speed, see half_setting
 
 
 def games(n):
@@ -39,6 +39,23 @@ def block(e, limit, todo, monitor):
             for p in g: e.go(p, limit); n += 1
     wall = time.monotonic() - t
     return m.result()["total_joules"] / n, (e.cpu_ns() - cpu) / 1e9 / n, wall / n
+
+
+def speed(path, cpus, todo):
+    """Nodes per 4 ms when one engine runs on each of these CPUs, as in a match."""
+    def one(cpu): os.sched_setaffinity(0, {cpu}); q.put(nodes(path, "go movetime 4", todo))
+    q = mp.Queue(); p = [mp.Process(target=one, args=(c,)) for c in cpus]
+    for x in p: x.start()
+    n = st.mean(q.get() for _ in p)
+    for x in p: x.join()
+    return round(n)
+
+
+def half_setting(n):
+    """The SaveEnergy that needs a little less than half of Stockfish's CPU time at 4 ms per move, where
+    Stockfish gets n nodes in them. The larger the budget, the more a given setting saves, and the more
+    it loses: 81 is +25 Elo at 4 ms where the matches are played, and -28 at 6 ms. See EXPERIMENTS.md."""
+    return max(60, min(90, round(80 - (n - 4500) / 190)))
 
 
 def ratio(l):
@@ -69,14 +86,17 @@ if __name__ == "__main__":
     p.add_argument("--pairs", type=int, default=5, help="pairs of blocks per test, at least 2"); p.add_argument("--games", type=int, default=64)
     p.add_argument("--save-energy", type=int, help="use this setting instead of the one of the matches"); p.add_argument("--core", type=int, default=0)
     p.add_argument("--sensor", help="a file that holds microwatts, instead of the one that power_bench.py finds"); p.add_argument("--out", help="append the results to this file")
+    p.add_argument("--speed", help="only measure Stockfish's nodes per 4 ms with one engine on each of these CPUs, such as 1,2,3")
     a = p.parse_args(); todo = list(games(a.games)); gpu = {} if shutil.which("nvidia-smi") else dict(gpu_reader=None)
+    if a.speed: n = speed(a.base, [int(c) for c in a.speed.split(",")], todo); print(json.dumps(dict(test="speed", nodes=n, SaveEnergy=half_setting(n)))); sys.exit()
     monitor = lambda: PowerMonitor(apu_path=a.sensor, **gpu); sensor = monitor().apu_path
     tables = dict(ORCA_PRIOR=W + "/prior.bin", ORCA_POLICY=W + "/policy.bin"); cores = os.sched_getaffinity(0)
     if not sensor: print("No power sensor here: this is CPU time, not energy.")
     for name in a.tests or TESTS:
         limit, save, most = TESTS[name]; save = save if a.save_energy is None else a.save_energy
         os.sched_setaffinity(0, {a.core})  # the engines inherit this; the sensor's thread should run elsewhere
-        A, B = Engine(a.orca, tables, dict(SaveEnergy=save)), Engine(a.base); per = nodes(a.base, limit, todo[:12]); r = {A: [], B: []}
+        per = nodes(a.base, limit, todo[:12]); save = half_setting(per) if save is None else save
+        A, B = Engine(a.orca, tables, dict(SaveEnergy=save)), Engine(a.base); r = {A: [], B: []}
         os.sched_setaffinity(0, cores)
         for e in (A, B): block(e, limit, todo[:12], monitor)  # warm up
         for e in itertools.islice(itertools.cycle((A, B, B, A)), 2 * max(2, a.pairs)): r[e].append(block(e, limit, todo, monitor))

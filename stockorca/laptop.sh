@@ -3,7 +3,7 @@
 # measures joules per move and plays the 4 ms matches there. About an hour. Plug it in and
 # leave it alone meanwhile. Started again, it goes on after the last finished step.
 #   stockorca/laptop.sh [OUT.jsonl]
-# Seeds, settings and numbers of games were fixed before anything ran on the laptop. No other
+# Seeds, settings (or the rule for them) and numbers of games were fixed before anything ran on the laptop. No other
 # match used seeds 9136 and 9137. Node budgets are not played again: those games are the same
 # on every machine (results.jsonl). QUICK=1 only checks that everything works.
 set -eu
@@ -48,9 +48,13 @@ r = lambda p: next((open(f).read().strip() for f in glob.glob(p)), None)
 print(json.dumps(dict(test="machine", cpu=re.search(r"model name\s*: (.*)", open("/proc/cpuinfo").read())[1], kernel=platform.release(),
     governor=r("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"), profile=r("/sys/firmware/acpi/platform_profile"), match_cpus=sys.argv[1], commit=sys.argv[2])))
 P
+# How much the engine may save at 4 ms depends on how fast the machine is; no result plays a part
+have test speed || "$py" energy.py --speed "$cpus" >>"$out"
+save=$(sed -n 's/.*"test": "speed".*"SaveEnergy": \([0-9]*\).*/\1/p' "$out"); echo "Energy-saving mode at 4 ms uses SaveEnergy $save"
 echo "== Energy, about 15 minutes"
 for t in strength-2500n strength-4ms half-2500n half-4ms; do
-    have test $t || "$py" energy.py $t --out "$out" ${quick:+--games 4 --pairs 2}
+    [ $t = half-4ms ] && s="--save-energy $save" || s=
+    have test $t || "$py" energy.py $t $s --out "$out" ${quick:+--games 4 --pairs 2}
 done
 m() { # tag, seed, SaveEnergy
     have tag "$1" || "$py" arena.py "$W/orca" "$W/orca-base" --aenv ORCA_PRIOR="$W/prior.bin" ORCA_POLICY="$W/policy.bin" --aopt SaveEnergy="$3" \
@@ -58,7 +62,7 @@ m() { # tag, seed, SaveEnergy
 }
 echo "== Two matches of 10,000 games at 4 ms per move, about 20 minutes each"
 m laptop-strength-4ms 9136 10
-m laptop-half-4ms     9137 81
+m laptop-half-4ms     9137 "$save"
 "$py" - "$out" results.jsonl <<'P'
 import json, sys
 d = {x.get("test") or x["tag"]: x for x in map(json.loads, open(sys.argv[1]))}
